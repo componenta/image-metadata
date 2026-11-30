@@ -325,3 +325,21 @@ test('AVIF rejects multiple item-property containers even when only one associat
         unlink($path);
     }
 })->with([true, false]);
+
+
+test('high-bit AVIF association record counts cannot conceal conflicting primary dimensions', function (int $high, int $low): void {
+    $fixtures = require __DIR__ . '/fixtures/avif-metadata.php';
+    $bytes = base64_decode($fixtures['independent two-tile grid'][0], true);
+    Assert::assertIsString($bytes);
+    $ipma = strpos($bytes, 'ipma');
+    Assert::assertIsInt($ipma);
+    Assert::assertSame("\x01\x02\x03", substr($bytes, $ipma + 15, 3));
+    $bytes = substr_replace($bytes, "\x04\x02\x01", $ipma + 15, 3);
+    $bytes = substr_replace($bytes, pack('n2', $high, $low), $ipma + 8, 4);
+    $reader = new NativeImageMetadataReader();
+    Assert::assertNull($reader->read($bytes));
+    $stream = Utils::streamFor($bytes);
+    $stream->seek(3);
+    Assert::assertNull($reader->read($stream));
+    Assert::assertSame(3, $stream->tell());
+})->with([[0x8000, 0], [0xffff, 0xffff]]);

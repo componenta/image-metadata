@@ -128,8 +128,17 @@ final class AvifPrimaryExtentGuard
         $idWidth = $version === 0 ? 2 : 4;
         $wide = (ord($bytes[$start + 3]) & 1) !== 0;
         $propertyWidth = $wide ? 2 : 1;
-        $entries = unpack('Ncount', $bytes, $start + 4)['count'] ?? 0;
         $position = $start + 8;
+        // An unsigned 32-bit entry_count can become negative in unpack()
+        // on 32-bit PHP. Interpret it exactly, then cap it by the number of
+        // minimum-sized records that actually fit in this prefix before
+        // converting to a native integer. No declared count drives work
+        // beyond the available bytes.
+        $declared = ord($bytes[$start + 4]) * 16777216.0
+            + (ord($bytes[$start + 5]) << 16)
+            + (ord($bytes[$start + 6]) << 8)
+            + ord($bytes[$start + 7]);
+        $entries = (int) min($declared, intdiv($end - $position, $idWidth + 1));
         $hits = 0;
         // Every entry must consume at least the ID and count fields. A corrupt
         // declared count cannot induce work beyond the available bytes.

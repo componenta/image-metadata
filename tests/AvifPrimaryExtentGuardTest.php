@@ -118,3 +118,33 @@ test('the conflict guard checks later metadata without interpreting free-box pay
     Assert::assertTrue(AvifPrimaryExtentGuard::hasConflict(extentGuardMeta($children . $properties)));
     Assert::assertFalse(AvifPrimaryExtentGuard::hasConflict(extentGuardMeta(extentGuardPrimary() . $padding)));
 });
+
+
+test('AVIF association counts use unsigned semantics independently of native integer width', function (int $high, int $low): void {
+    // All these counts exceed the number of records present. The guard
+    // must still inspect the available associations, rather than treating
+    // a signed-negative count as an empty list.
+    $count = pack('n2', $high, $low);
+    $properties = extentGuardIspe(128, 64) . extentGuardIspe(64, 64);
+    $association = static fn (array $indexes): string => extentGuardBox(
+        'ipma', "\0\0\0\0" . $count . pack('nC', 1, count($indexes)) . pack('C*', ...$indexes),
+    );
+    Assert::assertTrue(AvifPrimaryExtentGuard::hasConflict(extentGuardMeta(
+        extentGuardPrimary() . extentGuardProperties($properties, $association([1, 2])),
+    )));
+    Assert::assertFalse(AvifPrimaryExtentGuard::hasConflict(extentGuardMeta(
+        extentGuardPrimary() . extentGuardProperties($properties, $association([1])),
+    )));
+})->with([[0x7fff, 0xffff], [0x8000, 0], [0xffff, 0xffff]]);
+
+test('AVIF does not inspect bytes beyond the declared association record count', function (): void {
+    $properties = extentGuardIspe(128, 64) . extentGuardIspe(64, 64);
+    $extra = pack('nCC', 1, 1, 2);
+    $association = extentGuardBox('ipma', "\0\0\0\0" . pack('NnCC', 1, 1, 1, 1) . $extra);
+    $children = extentGuardPrimary() . extentGuardProperties($properties, $association);
+    Assert::assertFalse(AvifPrimaryExtentGuard::hasConflict(extentGuardMeta($children)));
+
+    $association = extentGuardBox('ipma', "\0\0\0\0" . pack('NnCC', 2, 1, 1, 1) . $extra);
+    $children = extentGuardPrimary() . extentGuardProperties($properties, $association);
+    Assert::assertTrue(AvifPrimaryExtentGuard::hasConflict(extentGuardMeta($children)));
+});
