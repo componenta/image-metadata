@@ -1,0 +1,31 @@
+name: Check
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.4', '8.5']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: none
+          tools: composer:v2
+      - run: composer validate --strict
+      - name: Select source revisions until the dependencies are published
+        run: |
+          composer config repositories.mime-type vcs https://github.com/componenta/mime-type
+          composer config repositories.file-reader vcs https://github.com/componenta/file-reader
+          composer config repositories.stream-reader vcs https://github.com/componenta/stream-reader
+          composer require --no-interaction --no-update 'componenta/mime-type:dev-main#a80edc570e6f016185243e7691a52b4833fd98d4 as 1.0.0' 'componenta/file-reader:dev-main#9f59d162ea56aad5a13c696ecb82d28dea6db148 as 1.0.0' 'componenta/stream-reader:dev-main#a1ec0bc9cba4afdee9ad0592f5e663b399846736 as 1.0.0'
+      - run: composer install --no-interaction --prefer-dist
+      - run: composer check
+      - run: composer bench

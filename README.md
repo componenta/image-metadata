@@ -1,0 +1,48 @@
+# Componenta Image Metadata
+
+[Русский](README.ru.md)
+
+Bounded inspection of raster image headers from binary strings, PSR-7 streams or local files. PHP 8.4+, no GD, Imagick, EXIF, Fileinfo or DI container required. Supported signatures: JPEG, PNG, GIF, WebP, AVIF and BMP.
+
+## Installation
+
+composer require componenta/image-metadata:^1.0
+
+## Public API
+
+| Contract | Operation |
+| --- | --- |
+| ImageMetadataReaderInterface | read(string or PSR-7 StreamInterface $content): ?ImageMetadata |
+| FileImageMetadataReaderInterface | readFile(string $path): ?ImageMetadata |
+| NativeImageMetadataReader | Implements both contracts; constructor accepts int $maxHeaderBytes = 1048576. |
+
+Strings passed to read are always binary content, never paths. The positive header budget applies to all sources. Seekable streams are read from the beginning and restored on success and failure; nonseekable streams are rejected without consuming data. Caller-owned streams are never closed. File reads use authorized local regular paths, not URLs or stream wrappers.
+
+The implementation reuses Componenta File Reader and Stream Reader for bounded I/O. MIME types are instances of Componenta\Detector\MimeType from componenta/mime-type. It does not run a separate MIME detector.
+
+## Result
+
+ImageMetadata is immutable. Its fields:
+
+| Property | Meaning |
+| --- | --- |
+| mimeType: MimeType | Concrete image type without parameters. |
+| width: int | Positive encoded raster width in pixels, before orientation. |
+| height: int | Positive encoded raster height in pixels, before orientation. |
+| bitDepth: ?int | Bits per encoded sample (JPEG, PNG) or palette index (indexed PNG) when reliably available. |
+| channels: ?int | Encoded color/alpha component count, when reliably available (JPEG, non-indexed PNG). Not a palette size. |
+| bitsPerPixel: ?int | Encoded bits per pixel, currently supplied for BMP. |
+
+Other optional values are null; no guessed depth, decoded color model or frame count is implied. Invalid metadata construction or a nonpositive inspection budget throws InvalidArgumentException.
+
+## Failure model
+
+Empty content, unsupported signatures, insufficient header bytes, nonpositive dimensions, native malformed-input diagnostics and unrecognized headers return null. This does not establish that the complete file is invalid. Stream and file failures propagate through Componenta\Stdlib\Exception\StreamExceptionInterface and FileExceptionInterface respectively. Restoration failures retain their distinct exception type. Expected inspection backend failures implement ImageMetadataExceptionInterface. Unexpected programming errors are not converted to null.
+
+## Security and limitations
+
+The signature allowlist precedes the native header parser. It prevents routing arbitrary native parser formats (including compressed SWF) through the image reader. A recognized header does not prove complete file integrity, decodability, animation status, safety, authenticity or suitability for a processor. Byte limits do not establish absolute native memory or runtime limits. Applications must authorize paths, enforce their own input policies and isolate untrusted decoding when appropriate. Metadata dimensions are encoded dimensions, not EXIF-oriented display dimensions.
+
+## Development
+
+composer check runs Pest and PHPStan. composer bench runs PHPBench. CI uses PHP 8.4 and 8.5. Test fixtures include independently generated raster images and deliberately incomplete headers. No decoder extension is required.

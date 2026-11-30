@@ -1,0 +1,203 @@
+<?php
+
+declare(strict_types=1);
+
+use Componenta\Detector\MimeType;
+use Componenta\Image\Metadata\ImageMetadata;
+use Componenta\Image\Metadata\NativeImageMetadataReader;
+use Componenta\Stdlib\Exception\FileExceptionInterface;
+use Componenta\Stdlib\Exception\StreamExceptionInterface;
+use GuzzleHttp\Psr7\NoSeekStream;
+use GuzzleHttp\Psr7\Utils;
+use PHPUnit\Framework\Assert;
+use Psr\Http\Message\StreamInterface;
+
+dataset('raster images', [
+    'JPEG' => ['/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAJABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDh6KKK9g+eP//Z', 'image/jpeg', 8, 3],
+    'PNG' => ['iVBORw0KGgoAAAANSUhEUgAAABAAAAAJCAIAAAC0SDtlAAAAF0lEQVR4nGMUiapgIAUwkaR6VAOtNAAAm08A+NaOeXAAAAAASUVORK5CYII=', 'image/png', 8, 3],
+    'GIF' => ['R0lGODdhEAAJAIEAABRaeAAAAAAAAAAAACwAAAAAEAAJAAAIFgABCBxIsKDBgwgTKlzIsKHDhxARBgQAOw==', 'image/gif', null, null],
+    'WebP' => ['UklGRjYAAABXRUJQVlA4ICoAAACQAQCdASoQAAkAAUAmJaACdLoAA5gA/vSIh/VcnYnxw/+Ur92XpJ0eAAA=', 'image/webp', null, null],
+    'AVIF' => ['AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAADrbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAAAAAAAOcGl0bQAAAAAAAQAAAB5pbG9jAAAAAEQAAAEAAQAAAAEAAAETAAAAKgAAAChpaW5mAAAAAAABAAAAGmluZmUCAAAAAAEAAGF2MDFDb2xvcgAAAABqaXBycAAAAEtpcGNvAAAAFGlzcGUAAAAAAAAAEAAAAAkAAAAQcGl4aQAAAAADCAgIAAAADGF2MUOBAAwAAAAAE2NvbHJuY2x4AAEADQAGgAAAABdpcG1hAAAAAAAAAAEAAQQBAoMEAAAAMm1kYXQSAAoJGAz+GiAhoNCAMhsUx4eGZQIIIJ5QAAAAOtxBfmJJ4REi57M7bLo=', 'image/avif', null, null],
+]);
+
+test('bytes, files and positioned streams yield identical encoded metadata', function (string $base64, string $mime, ?int $depth, ?int $channels): void {
+    $bytes = base64_decode($base64, true);
+    Assert::assertIsString($bytes);
+    $reader = new NativeImageMetadataReader();
+    $metadata = $reader->read($bytes);
+    Assert::assertInstanceOf(ImageMetadata::class, $metadata);
+    Assert::assertTrue($metadata->mimeType->equals($mime));
+    Assert::assertSame(16, $metadata->width);
+    Assert::assertSame(9, $metadata->height);
+    Assert::assertSame($depth, $metadata->bitDepth);
+    Assert::assertSame($channels, $metadata->channels);
+    Assert::assertNull($metadata->bitsPerPixel);
+
+    $stream = Utils::streamFor($bytes);
+    $stream->seek(5);
+    Assert::assertEquals($metadata, $reader->read($stream));
+    Assert::assertSame(5, $stream->tell());
+    Assert::assertTrue($stream->isReadable());
+
+    $path = tempnam(sys_get_temp_dir(), 'image-meta-');
+    Assert::assertIsString($path);
+    try {
+        Assert::assertSame(strlen($bytes), file_put_contents($path, $bytes));
+        Assert::assertEquals($metadata, $reader->readFile($path));
+        Assert::assertNull($reader->read($path), 'A content string is never a path.');
+    } finally {
+        unlink($path);
+    }
+})->with('raster images');
+
+test('BMP uses bits per pixel, not bits per color sample', function (): void {
+    // 16x9 24-bit Windows BMP. The 48-byte rows need no padding.
+    $bytes = 'BM' . pack('VvvV', 486, 0, 0, 54)
+        . pack('VVVvvVVVVVV', 40, 16, 9, 1, 24, 0, 432, 0, 0, 0, 0)
+        . str_repeat("\x78\x5a\x14", 144);
+    $metadata = (new NativeImageMetadataReader())->read($bytes);
+    Assert::assertInstanceOf(ImageMetadata::class, $metadata);
+    Assert::assertTrue($metadata->mimeType->equals('image/bmp'));
+    Assert::assertSame([16, 9, 24, null, null], [
+        $metadata->width, $metadata->height, $metadata->bitsPerPixel, $metadata->bitDepth, $metadata->channels,
+    ]);
+});
+
+function pngHeader(int $width = 16, int $height = 9, int $bits = 8, int $colorType = 2): string
+{
+    $ihdr = 'IHDR' . pack('NNCCCCC', $width, $height, $bits, $colorType, 0, 0, 0);
+    return "\x89PNG\r\n\x1a\n" . pack('N', 13) . $ihdr . pack('N', crc32($ihdr));
+}
+
+test('PNG header sample depth and component semantics are explicit', function (): void {
+    $reader = new NativeImageMetadataReader();
+    foreach ([[1, 0, 1], [16, 2, 3], [4, 3, null], [8, 4, 2], [16, 6, 4]] as [$depth, $color, $channels]) {
+        $metadata = $reader->read(pngHeader(bits: $depth, colorType: $color));
+        Assert::assertInstanceOf(ImageMetadata::class, $metadata);
+        Assert::assertSame($depth, $metadata->bitDepth);
+        Assert::assertSame($channels, $metadata->channels);
+    }
+});
+
+test('empty, unknown, unsupported and unusable headers are negative results', function (): void {
+    $reader = new NativeImageMetadataReader();
+    foreach (['', 'a.jpg', '<svg/>', "II*\x00", "CWS\x09ftypavif", 'GIF89a',
+        "\x89PNG\r\n\x1a\n", pngHeader(0, 9), pngHeader(16, 0),
+        pack('N', 1000) . 'ftypavif' . str_repeat("\0", 20),
+        pack('N', 16) . 'ftypmif1avif', // avif is the minor version, not a brand.
+    ] as $bytes) {
+        $stream = Utils::streamFor($bytes);
+        $stream->seek(min(2, strlen($bytes)));
+        $position = $stream->tell();
+        Assert::assertNull($reader->read($bytes));
+        Assert::assertNull($reader->read($stream));
+        Assert::assertSame($position, $stream->tell());
+    }
+});
+
+test('header inspection never reads more than the budget', function (): void {
+    $reader = new NativeImageMetadataReader(64);
+    $bytes = pngHeader() . str_repeat('x', 1000);
+    $position = 7;
+    $read = 0;
+    $stream = $this->createMock(StreamInterface::class);
+    $stream->method('isReadable')->willReturn(true);
+    $stream->method('isSeekable')->willReturn(true);
+    $stream->method('tell')->willReturnCallback(static function () use (&$position): int { return $position; });
+    $stream->method('rewind')->willReturnCallback(static function () use (&$position): void { $position = 0; });
+    $stream->method('seek')->willReturnCallback(static function (int $offset) use (&$position): void { $position = $offset; });
+    $stream->method('eof')->willReturnCallback(static function () use (&$position, $bytes): bool { return $position >= strlen($bytes); });
+    $stream->method('read')->willReturnCallback(static function (int $length) use ($bytes, &$position, &$read): string {
+        $chunk = substr($bytes, $position, min($length, 3));
+        $position += strlen($chunk);
+        $read += strlen($chunk);
+        return $chunk;
+    });
+    $stream->expects($this->never())->method('close');
+    $stream->expects($this->never())->method('detach');
+
+    Assert::assertEquals($reader->read($bytes), $reader->read($stream));
+    Assert::assertSame(64, $read);
+    Assert::assertSame(7, $position);
+    Assert::assertNull((new NativeImageMetadataReader(8))->read($bytes));
+
+    $path = tempnam(sys_get_temp_dir(), 'image-meta-');
+    Assert::assertIsString($path);
+    try {
+        file_put_contents($path, $bytes);
+        Assert::assertEquals($reader->read($bytes), $reader->readFile($path));
+        Assert::assertNull((new NativeImageMetadataReader(8))->readFile($path));
+    } finally {
+        unlink($path);
+    }
+});
+
+test('non-seekable streams are rejected without consuming caller content', function (): void {
+    $underlying = Utils::streamFor(pngHeader());
+    $stream = new NoSeekStream($underlying);
+    try {
+        (new NativeImageMetadataReader())->read($stream);
+        Assert::fail('Expected stream positioning failure.');
+    } catch (StreamExceptionInterface) {
+        Assert::assertSame(0, $underlying->tell());
+    }
+});
+
+test('a stream read failure propagates and restores the caller position', function (): void {
+    $position = 9;
+    $stream = $this->createMock(StreamInterface::class);
+    $stream->method('isReadable')->willReturn(true);
+    $stream->method('isSeekable')->willReturn(true);
+    $stream->method('tell')->willReturnCallback(static function () use (&$position): int { return $position; });
+    $stream->method('rewind')->willReturnCallback(static function () use (&$position): void { $position = 0; });
+    $stream->method('seek')->willReturnCallback(static function (int $offset) use (&$position): void { $position = $offset; });
+    $stream->method('eof')->willReturn(false);
+    $error = new RuntimeException('read failed');
+    $stream->method('read')->willThrowException($error);
+    try {
+        (new NativeImageMetadataReader())->read($stream);
+        Assert::fail('Expected stream failure.');
+    } catch (StreamExceptionInterface $failure) {
+        Assert::assertSame($error, $failure->getPrevious());
+        Assert::assertSame(9, $position);
+    }
+});
+
+test('file I/O failures are not reported as absent metadata', function (): void {
+    $this->expectException(FileExceptionInterface::class);
+    (new NativeImageMetadataReader())->readFile(sys_get_temp_dir() . '/missing-' . bin2hex(random_bytes(16)));
+});
+
+test('native parser diagnostics do not escape and the caller handler is restored', function (): void {
+    $calls = 0;
+    set_error_handler(static function () use (&$calls): bool {
+        ++$calls;
+        return true;
+    });
+    try {
+        Assert::assertNull((new NativeImageMetadataReader())->read("\xff\xd8\xff"));
+        Assert::assertSame(0, $calls);
+        trigger_error('test caller handler', E_USER_NOTICE);
+        Assert::assertSame(1, $calls);
+    } finally {
+        restore_error_handler();
+    }
+});
+
+test('header budget must be positive', function (int $limit): void {
+    $this->expectException(InvalidArgumentException::class);
+    new NativeImageMetadataReader($limit);
+})->with([0, -1]);
+
+test('metadata rejects invalid value combinations', function (string $type, int $width, int $height, ?int $depth, ?int $channels, ?int $bpp): void {
+    $this->expectException(InvalidArgumentException::class);
+    new ImageMetadata(new MimeType($type), $width, $height, $depth, $channels, $bpp);
+})->with([
+    ['text/plain', 1, 1, null, null, null],
+    ['image/png; x=1', 1, 1, null, null, null],
+    ['image/png', 0, 1, null, null, null],
+    ['image/png', 1, -1, null, null, null],
+    ['image/png', 1, 1, 0, null, null],
+    ['image/png', 1, 1, null, -1, null],
+    ['image/bmp', 1, 1, null, null, 0],
+]);
