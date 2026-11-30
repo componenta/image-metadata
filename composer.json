@@ -11,6 +11,7 @@
         "psr/http-message": "^2.0"
     },
     "require-dev": {
+        "ext-zlib": "*",
         "guzzlehttp/psr7": "^2.8 || ^3.0",
         "pestphp/pest": "^4.0",
         "phpstan/phpstan": "^2.1",
