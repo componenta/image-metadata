@@ -1,0 +1,89 @@
+<?php
+
+declare(strict_types=1);
+
+use Componenta\Image\Metadata\Internal\AvifPrimaryExtentGuard;
+use PHPUnit\Framework\Assert;
+
+function extentGuardBox(string $type, string $payload = ''): string
+{
+    return pack('N', 8 + strlen($payload)) . $type . $payload;
+}
+
+function extentGuardFtyp(): string
+{
+    return extentGuardBox('ftyp', 'avif' . pack('N', 0));
+}
+
+function extentGuardPrimary(int $id = 1): string
+{
+    return extentGuardBox('pitm', "\0\0\0\0" . pack('n', $id));
+}
+
+function extentGuardMeta(string $children): string
+{
+    return extentGuardFtyp() . extentGuardBox('meta', "\0\0\0\0" . $children);
+}
+
+function extentGuardIspe(int $width = 16, int $height = 9): string
+{
+    return extentGuardBox('ispe', "\0\0\0\0" . pack('NN', $width, $height));
+}
+
+function extentGuardProperties(string $properties, string $associations): string
+{
+    return extentGuardBox('iprp', extentGuardBox('ipco', $properties) . $associations);
+}
+
+function extentGuardAssociation(int $id, array $indexes, int $declaredEntries = 1, ?int $declaredCount = null): string
+{
+    return extentGuardBox('ipma', "\0\0\0\0" . pack('NnC', $declaredEntries, $id, $declaredCount ?? count($indexes)) . pack('C*', ...$indexes));
+}
+
+test('the AVIF conflict guard does not invent an ambiguity from absent or unsupported structures', function (string $bytes): void {
+    set_error_handler(static function (int $severity, string $message): never {
+        throw new ErrorException($message, 0, $severity);
+    });
+    try {
+        Assert::assertFalse(AvifPrimaryExtentGuard::hasConflict($bytes));
+    } finally {
+        restore_error_handler();
+    }
+})->with([
+    'no file-type box' => [''],
+    'file type only' => [extentGuardFtyp()],
+    'unsupported meta version' => [extentGuardFtyp() . extentGuardBox('meta', "\x01\0\0\0")],
+    'truncated fullbox header' => [extentGuardFtyp() . extentGuardBox('meta', "\0\0")],
+    'no primary' => [extentGuardMeta(extentGuardProperties(extentGuardIspe(), extentGuardAssociation(1, [1, 1])))],
+    'unknown primary version' => [extentGuardMeta(extentGuardBox('pitm', "\x02\0\0\0" . pack('n', 1)) . extentGuardProperties(extentGuardIspe(), extentGuardAssociation(1, [1, 1])))],
+    'incomplete primary ID' => [extentGuardMeta(extentGuardBox('pitm', "\x01\0\0\0" . pack('n', 1)) . extentGuardProperties(extentGuardIspe(), extentGuardAssociation(1, [1, 1])))],
+    'no spatial property' => [extentGuardMeta(extentGuardPrimary() . extentGuardProperties(extentGuardBox('free'), extentGuardAssociation(1, [1, 1])))],
+    'incomplete association header' => [extentGuardMeta(extentGuardPrimary() . extentGuardProperties(extentGuardIspe(), extentGuardBox('ipma', "\0\0\0\0")))],
+    'unknown association version' => [extentGuardMeta(extentGuardPrimary() . extentGuardProperties(extentGuardIspe(), extentGuardBox('ipma', "\x02\0\0\0" . pack('NnCCC', 1, 1, 2, 1, 1))))],
+    'truncated association list with one known property' => [extentGuardMeta(extentGuardPrimary() . extentGuardProperties(extentGuardIspe(), extentGuardAssociation(1, [1], 1, 255)))],
+    'large declared entry count with one complete entry' => [extentGuardMeta(extentGuardPrimary() . extentGuardProperties(extentGuardIspe(), extentGuardAssociation(1, [1], 0x7fffffff)))],
+    'nonprimary associations do not determine primary dimensions' => [extentGuardMeta(extentGuardPrimary() . extentGuardProperties(extentGuardIspe() . extentGuardIspe(8, 8), extentGuardAssociation(2, [1, 2]) . extentGuardAssociation(1, [1])))],
+]);
+
+test('the conflict guard detects two available primary associations even when the remaining list is truncated', function (): void {
+    $properties = extentGuardIspe() . extentGuardIspe(8, 8);
+    $association = extentGuardAssociation(1, [1, 2], 1, 255);
+    $bytes = extentGuardMeta(extentGuardPrimary() . extentGuardProperties($properties, $association));
+    Assert::assertTrue(AvifPrimaryExtentGuard::hasConflict($bytes));
+
+    // The conflict is not established by the first available association alone.
+    Assert::assertFalse(AvifPrimaryExtentGuard::hasConflict(substr($bytes, 0, -1)));
+});
+
+test('the spatial property index uses the full representable 15-bit range', function (): void {
+    // At most index 32767 can appear in a wide ipma association.
+    $properties = extentGuardIspe() . str_repeat(extentGuardBox('free'), 32765)
+        . extentGuardIspe(8, 8) . extentGuardIspe(4, 4);
+    $association = extentGuardBox('ipma', "\0\0\0\x01" . pack('NnCnn', 1, 1, 2, 1, 0xffff));
+    $bytes = extentGuardMeta(extentGuardPrimary() . extentGuardProperties($properties, $association));
+    Assert::assertTrue(AvifPrimaryExtentGuard::hasConflict($bytes));
+
+    $association = extentGuardBox('ipma', "\0\0\0\x01" . pack('NnCnn', 1, 1, 2, 1, 0x8000));
+    $bytes = extentGuardMeta(extentGuardPrimary() . extentGuardProperties($properties, $association));
+    Assert::assertFalse(AvifPrimaryExtentGuard::hasConflict($bytes));
+});
