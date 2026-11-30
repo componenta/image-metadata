@@ -7,6 +7,7 @@ namespace Componenta\Image\Metadata;
 use Componenta\Mime\MimeType;
 use Componenta\Mime\MimeTypes\Image;
 use Componenta\Image\Metadata\Exception\ImageMetadataException;
+use Componenta\Image\Metadata\Internal\FixedRasterHeaders;
 use Componenta\Stdlib\FileReader;
 use Componenta\Stdlib\StreamReader;
 use Componenta\Stdlib\StreamReadMode;
@@ -15,7 +16,7 @@ use Psr\Http\Message\StreamInterface;
 
 final readonly class NativeImageMetadataReader implements ImageMetadataReaderInterface, FileImageMetadataReaderInterface
 {
-    private const int PNG_HEADER_BYTES = 33;
+    private const int FIXED_HEADER_BYTES = 33;
 
     /** @throws InvalidArgumentException When the inspection budget is not positive. */
     public function __construct(private int $maxHeaderBytes = 1048576)
@@ -31,22 +32,20 @@ final readonly class NativeImageMetadataReader implements ImageMetadataReaderInt
         if ($content instanceof StreamInterface) {
             return $this->inspect(StreamReader::readAdaptivePrefix(
                 $content,
-                min(self::PNG_HEADER_BYTES, $this->maxHeaderBytes),
+                min(self::FIXED_HEADER_BYTES, $this->maxHeaderBytes),
                 $this->maxHeaderBytes,
                 self::requiresMore(...),
                 StreamReadMode::PreservePosition,
             ));
         }
 
-        // The PNG path validates exactly the signature and the complete IHDR
-        // chunk. When a large string would otherwise require copying the full
-        // inspection budget, use only that fixed-size header. Other formats
-        // still use the entire bounded prefix and the same native parser.
-        if ($this->maxHeaderBytes > self::PNG_HEADER_BYTES
+        // Fixed-size header formats do not need a copy of the complete
+        // inspection budget. JPEG and AVIF may require a longer prefix.
+        if ($this->maxHeaderBytes > self::FIXED_HEADER_BYTES
             && strlen($content) > $this->maxHeaderBytes) {
-            $header = substr($content, 0, self::PNG_HEADER_BYTES);
-            if (ImageSignature::detect($header) === Image::Png) {
-                return self::inspectPng($header);
+            $header = substr($content, 0, self::FIXED_HEADER_BYTES);
+            if (!self::requiresMore($header)) {
+                return $this->inspect($header);
             }
         }
 
@@ -58,16 +57,16 @@ final readonly class NativeImageMetadataReader implements ImageMetadataReaderInt
     {
         return $this->inspect(FileReader::readAdaptivePrefix(
             $path,
-            min(self::PNG_HEADER_BYTES, $this->maxHeaderBytes),
+            min(self::FIXED_HEADER_BYTES, $this->maxHeaderBytes),
             $this->maxHeaderBytes,
             self::requiresMore(...),
         ));
     }
 
-    /** Only PNG has a fully checked, fixed-size header in this implementation. */
+    /** JPEG and AVIF require variable-length inspection. Unknown signatures may be AVIF with a longer ftyp. */
     private static function requiresMore(#[\SensitiveParameter] string $prefix): bool
     {
-        return ImageSignature::detect($prefix) !== Image::Png;
+        return !in_array(ImageSignature::detect($prefix), [Image::Png, Image::Gif, Image::Bmp, Image::Webp], true);
     }
 
     private function inspect(#[\SensitiveParameter] string $bytes): ?ImageMetadata
@@ -79,6 +78,20 @@ final readonly class NativeImageMetadataReader implements ImageMetadataReaderInt
 
         if ($format === Image::Png) {
             return self::inspectPng($bytes);
+        }
+
+        if ($format === Image::Gif || $format === Image::Bmp || $format === Image::Webp) {
+            $header = match ($format) {
+                Image::Gif => FixedRasterHeaders::gif($bytes),
+                Image::Bmp => FixedRasterHeaders::bmp($bytes),
+                Image::Webp => FixedRasterHeaders::webp($bytes),
+            };
+
+            return $header === null ? null : new ImageMetadata(
+                self::mimeType($format),
+                $header[0],
+                bitsPerPixel: $header[1],
+            );
         }
 
         if (!function_exists('getimagesizefromstring')) {
@@ -107,27 +120,19 @@ final readonly class NativeImageMetadataReader implements ImageMetadataReaderInt
         $nativeBits = isset($info['bits']) && $info['bits'] > 0 ? $info['bits'] : null;
         $bitDepth = null;
         $channels = null;
-        $bitsPerPixel = null;
         if ($format === Image::Jpeg) {
             $bitDepth = $nativeBits;
             $channels = isset($info['channels']) && $info['channels'] > 0 ? $info['channels'] : null;
-        } elseif ($format === Image::Bmp) {
-            // Windows DIB width is signed. PHP's header parser exposes a
-            // negative width as a large unsigned integer on 64-bit builds.
-            $dibSize = unpack('Vsize', $bytes, 14)['size'] ?? null;
-            if (in_array($dibSize, [40, 52, 56, 108, 124], true) && $info[0] > 0x7fffffff) {
-                return null;
-            }
-            $bitsPerPixel = in_array($nativeBits, [1, 2, 4, 8, 16, 24, 32], true) ? $nativeBits : null;
+
         }
 
-        return new ImageMetadata(self::mimeType($format), new Dimensions($info[0], $info[1]), $bitDepth, $channels, $bitsPerPixel);
+        return new ImageMetadata(self::mimeType($format), new Dimensions($info[0], $info[1]), $bitDepth, $channels);
     }
 
     /** Parse the fixed-size PNG IHDR; do not read or decompress image data. */
     private static function inspectPng(#[\SensitiveParameter] string $bytes): ?ImageMetadata
     {
-        if (strlen($bytes) < self::PNG_HEADER_BYTES || substr($bytes, 8, 8) !== "\x00\x00\x00\x0dIHDR") {
+        if (strlen($bytes) < self::FIXED_HEADER_BYTES || substr($bytes, 8, 8) !== "\x00\x00\x00\x0dIHDR") {
             return null;
         }
         $width = unpack('Nwidth', $bytes, 16)['width'] ?? null;
