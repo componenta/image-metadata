@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Componenta\Image\Metadata;
 
-use Componenta\Detector\MimeType;
-use Componenta\Detector\MimeTypes\Image;
+use Componenta\Mime\MimeType;
+use Componenta\Mime\MimeTypes\Image;
 use Componenta\Image\Metadata\Exception\ImageMetadataException;
 use Componenta\Stdlib\FileReader;
 use Componenta\Stdlib\StreamReader;
@@ -99,6 +99,6 @@ final readonly class NativeImageMetadataReader implements ImageMetadataReaderInt
             $bitsPerPixel = $nativeBits;
         }
 
-        return new ImageMetadata(new MimeType($format->value), $info[0], $info[1], $bitDepth, $channels, $bitsPerPixel);
+        return new ImageMetadata(new MimeType($format->value), new Dimensions($info[0], $info[1]), $bitDepth, $channels, $bitsPerPixel);
     }
 }

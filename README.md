@@ -18,9 +18,9 @@ composer require componenta/image-metadata:^1.0
 
 Strings passed to read are always binary content, never paths. The positive header budget applies to all sources. Seekable streams are read from the beginning and restored on success and failure; nonseekable streams are rejected without consuming data. Caller-owned streams are never closed. File reads use authorized local regular paths, not URLs or stream wrappers.
 
-The implementation reuses Componenta File Reader and Stream Reader for bounded I/O. MIME types are instances of Componenta\Detector\MimeType from componenta/mime-type. It does not run a separate MIME detector.
+The implementation reuses Componenta File Reader and Stream Reader for bounded I/O. MIME types are instances of Componenta\Mime\MimeType from componenta/mime-type. It does not run a separate MIME detector.
 
-`ImageSignature::detect(string $bytes): ?Componenta\Detector\MimeTypes\Image` recognizes only the supported raster signatures. It is a cheap preflight for processing policies, not a metadata reader or complete format check. Callers must bound the supplied bytes themselves.
+`ImageSignature::detect(string $bytes): ?Componenta\Mime\MimeTypes\Image` recognizes only the supported raster signatures. It is a cheap preflight for processing policies, not a metadata reader or complete format check. Callers must bound the supplied bytes themselves.
 
 ## Result
 
@@ -29,13 +29,16 @@ ImageMetadata is immutable. Its fields:
 | Property | Meaning |
 | --- | --- |
 | mimeType: MimeType | Concrete image type without parameters. |
-| width: int | Positive encoded raster width in pixels, before orientation. |
-| height: int | Positive encoded raster height in pixels, before orientation. |
+| dimensions: Dimensions | Positive encoded raster width and height in pixels, before orientation. |
 | bitDepth: ?int | Bits per encoded sample (JPEG, PNG) or palette index (indexed PNG) when reliably available. |
 | channels: ?int | Encoded color/alpha component count, when reliably available (JPEG, non-indexed PNG). Not a palette size. |
 | bitsPerPixel: ?int | Encoded bits per pixel, currently supplied for BMP. |
 
 Other optional values are null; no guessed depth, decoded color model or frame count is implied. Invalid metadata construction or a nonpositive inspection budget throws InvalidArgumentException.
+
+## Dimensions
+
+`new Dimensions(int $width, int $height)` requires positive integer axes. `equals(Dimensions $other)` compares both axes. `fitsWithin(Dimensions $bounds)` and `contains(Dimensions $other)` are inclusive componentwise comparisons (no rotation). `hasSameAspectRatio(Dimensions $other)` compares the exact reduced ratios. `exceedsPixelCount(int $limit)` compares the exact area against a nonnegative integer without overflow. `pixelCount()` returns the exact integer area or throws `OverflowException` if unrepresentable. No total ordering is defined. Width and height are public readonly properties.
 
 ## Failure model
 

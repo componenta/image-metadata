@@ -2,7 +2,8 @@
 
 declare(strict_types=1);
 
-use Componenta\Detector\MimeType;
+use Componenta\Mime\MimeType;
+use Componenta\Image\Metadata\Dimensions;
 use Componenta\Image\Metadata\ImageMetadata;
 use Componenta\Image\Metadata\NativeImageMetadataReader;
 use Componenta\Stdlib\Exception\FileExceptionInterface;
@@ -27,8 +28,8 @@ test('bytes, files and positioned streams yield identical encoded metadata', fun
     $metadata = $reader->read($bytes);
     Assert::assertInstanceOf(ImageMetadata::class, $metadata);
     Assert::assertTrue($metadata->mimeType->equals($mime));
-    Assert::assertSame(16, $metadata->width);
-    Assert::assertSame(9, $metadata->height);
+    Assert::assertSame(16, $metadata->dimensions->width);
+    Assert::assertSame(9, $metadata->dimensions->height);
     Assert::assertSame($depth, $metadata->bitDepth);
     Assert::assertSame($channels, $metadata->channels);
     Assert::assertNull($metadata->bitsPerPixel);
@@ -59,7 +60,7 @@ test('BMP uses bits per pixel, not bits per color sample', function (): void {
     Assert::assertInstanceOf(ImageMetadata::class, $metadata);
     Assert::assertTrue($metadata->mimeType->equals('image/bmp'));
     Assert::assertSame([16, 9, 24, null, null], [
-        $metadata->width, $metadata->height, $metadata->bitsPerPixel, $metadata->bitDepth, $metadata->channels,
+        $metadata->dimensions->width, $metadata->dimensions->height, $metadata->bitsPerPixel, $metadata->bitDepth, $metadata->channels,
     ]);
 });
 
@@ -191,7 +192,7 @@ test('header budget must be positive', function (int $limit): void {
 
 test('metadata rejects invalid value combinations', function (string $type, int $width, int $height, ?int $depth, ?int $channels, ?int $bpp): void {
     $this->expectException(InvalidArgumentException::class);
-    new ImageMetadata(new MimeType($type), $width, $height, $depth, $channels, $bpp);
+    new ImageMetadata(new MimeType($type), new Dimensions($width, $height), $depth, $channels, $bpp);
 })->with([
     ['text/plain', 1, 1, null, null, null],
     ['image/png; x=1', 1, 1, null, null, null],

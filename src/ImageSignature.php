@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Componenta\Image\Metadata;
 
-use Componenta\Detector\MimeTypes\Image;
+use Componenta\Mime\MimeTypes\Image;
 
 /** Recognize a supported raster signature before invoking a native parser. Not proof of file integrity. */
 final class ImageSignature

@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use Componenta\Detector\MimeTypes\Image;
+use Componenta\Mime\MimeTypes\Image;
 use Componenta\Image\Metadata\ImageSignature;
 
 test('AVIF signature requires a bounded complete ftyp and a real brand', function (): void {
