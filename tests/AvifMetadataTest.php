@@ -167,3 +167,26 @@ test('AVIF retains the native bounded-prefix result for ambiguous or incomplete 
         Assert::assertSame(3, $stream->tell());
     }
 })->with(['zero-size meta', 'unsupported meta version', 'oversized meta', 'oversized extended box', 'invalid box size', 'many boxes']);
+
+
+test('AVIF dimensions can be read from the complete metadata prefix of independent complex images', function (string $fixture, int $width, int $height): void {
+    $bytes = base64_decode($fixture, true);
+    Assert::assertIsString($bytes);
+    $ftyp = unpack('Nsize', $bytes)['size'];
+    // Extended leading file-type fixtures are checked elsewhere.
+    if ($ftyp === 1) {
+        $ftyp = unpack('Nsize', $bytes, 12)['size'];
+    }
+    Assert::assertSame('meta', substr($bytes, $ftyp + 4, 4));
+    $meta = unpack('Nsize', $bytes, $ftyp)['size'];
+    $length = $ftyp + $meta;
+    $reader = new NativeImageMetadataReader($length);
+    $value = $reader->read(substr($bytes, 0, $length));
+    Assert::assertInstanceOf(ImageMetadata::class, $value);
+    Assert::assertSame([$width, $height], [$value->dimensions->width, $value->dimensions->height]);
+    Assert::assertEquals($value, $reader->read($bytes));
+    $stream = Utils::streamFor($bytes);
+    $stream->seek(3);
+    Assert::assertEquals($value, $reader->read($stream));
+    Assert::assertSame(3, $stream->tell());
+})->with(require __DIR__ . '/fixtures/avif-metadata.php');
