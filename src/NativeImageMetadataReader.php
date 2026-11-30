@@ -63,10 +63,14 @@ final readonly class NativeImageMetadataReader implements ImageMetadataReaderInt
         ));
     }
 
-    /** JPEG and AVIF require variable-length inspection. Unknown signatures may be AVIF with a longer ftyp. */
+    /** JPEG and AVIF require variable-length inspection. An incomplete AVIF ftyp can be longer than the probe. */
     private static function requiresMore(#[\SensitiveParameter] string $prefix): bool
     {
-        return !in_array(ImageSignature::detect($prefix), [Image::Png, Image::Gif, Image::Bmp, Image::Webp], true);
+        return match (ImageSignature::detect($prefix)) {
+            Image::Jpeg, Image::Avif => true,
+            null => substr($prefix, 4, 4) === 'ftyp',
+            default => false,
+        };
     }
 
     private function inspect(#[\SensitiveParameter] string $bytes): ?ImageMetadata
@@ -94,7 +98,8 @@ final readonly class NativeImageMetadataReader implements ImageMetadataReaderInt
             );
         }
 
-        if (!function_exists('getimagesizefromstring')) {
+        if (!function_exists('getimagesizefromstring')
+            || !function_exists('set_error_handler') || !function_exists('restore_error_handler')) {
             throw new ImageMetadataException('Native image header inspection is unavailable.');
         }
 

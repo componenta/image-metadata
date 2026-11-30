@@ -7,15 +7,23 @@ use Componenta\Image\Metadata\NativeImageMetadataReader;
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
-if (function_exists('getimagesizefromstring')) {
+if (function_exists($_SERVER['argv'][1])) {
     throw new LogicException('Native parser must be disabled for this fixture.');
 }
 $reader = new NativeImageMetadataReader();
 $fixtures = require __DIR__ . '/raster-images.php';
-$png = base64_decode($fixtures['PNG'][0], true);
+foreach (['PNG', 'GIF', 'WebP'] as $name) {
+    $bytes = base64_decode($fixtures[$name][0], true);
+    if ($reader->read($bytes)?->dimensions->width !== 16) {
+        throw new LogicException('Fixed header parsing must remain available: ' . $name);
+    }
+}
+$bmp = require __DIR__ . '/bmp.php';
+if ($reader->read($bmp)?->dimensions->width !== 16) {
+    throw new LogicException('Fixed BMP parsing must remain available.');
+}
 $jpeg = base64_decode($fixtures['JPEG'][0], true);
-if ($reader->read('unsupported') !== null
-    || $reader->read($png)?->dimensions->width !== 16) {
+if ($reader->read('unsupported') !== null) {
     throw new LogicException('Independent PNG and unsupported-input paths must remain available.');
 }
 try {

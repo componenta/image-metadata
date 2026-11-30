@@ -310,13 +310,13 @@ test('JPEG metadata returned with a native warning is rejected without leaking d
     }
 });
 
-test('unavailable native backend is distinct from unsupported input', function (): void {
+test('unavailable native backend is distinct from unsupported input', function (string $disabled): void {
     if (!function_exists('proc_open')) {
         $this->markTestSkipped('Subprocess support unavailable.');
     }
 
     $process = proc_open(
-        [PHP_BINARY, '-d', 'disable_functions=getimagesizefromstring', __DIR__ . '/fixtures/disabled-native.php'],
+        [PHP_BINARY, '-d', 'disable_functions=' . $disabled, __DIR__ . '/fixtures/disabled-native.php', $disabled],
         [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
         $pipes,
     );
@@ -329,7 +329,7 @@ test('unavailable native backend is distinct from unsupported input', function (
     Assert::assertSame(0, proc_close($process), (string) $stderr);
     Assert::assertSame('', $stderr);
     Assert::assertSame("Native failure distinguished from unavailable metadata.\n", $stdout);
-});
+})->with(['getimagesizefromstring', 'set_error_handler', 'restore_error_handler']);
 
 test('large PNG strings preserve header validation and exact inspection-budget boundaries', function (): void {
     $header = pngHeader(2048, 1536, 16, 6);
@@ -439,3 +439,25 @@ test('failure after the initial non-PNG probe is not mistaken for absent metadat
         Assert::assertSame($cause, $error->getPrevious());
     }
 });
+
+
+test('unsupported signatures do not acquire an unrelated large payload', function (string $probe): void {
+    $stream = $this->createMock(StreamInterface::class);
+    $stream->method('isReadable')->willReturn(true);
+    $stream->method('isSeekable')->willReturn(true);
+    $stream->expects($this->once())->method('tell')->willReturn(9);
+    $stream->expects($this->once())->method('rewind');
+    $stream->expects($this->once())->method('seek')->with(9);
+    $stream->method('eof')->willReturn(false);
+    $stream->expects($this->once())->method('read')->with(33)->willReturn(str_pad($probe, 33, 'x'));
+    $stream->expects($this->never())->method('close');
+
+    $reader = new NativeImageMetadataReader();
+    Assert::assertNull($reader->read($stream));
+    Assert::assertNull($reader->read(str_pad($probe, 1048577, 'x')));
+})->with([
+    ['unsupported text'],
+    ["II*\0"], // TIFF is not in the reader's supported signature set.
+    ["CWS\x09" . str_repeat("\0", 8)],
+    ['RIFF' . pack('V', 1000) . 'WAVE'],
+]);
