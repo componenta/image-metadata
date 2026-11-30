@@ -51,3 +51,5 @@ The signature allowlist precedes the native header parser. PNG uses a fixed-size
 ## Development
 
 composer check runs Pest and PHPStan. composer bench runs PHPBench. CI uses PHP 8.4 and 8.5. Test fixtures include independently generated raster images and deliberately incomplete headers. No decoder extension is required.
+
+The benchmark matrix uses the same independently encoded 16×9 JPEG, PNG, GIF, WebP, AVIF and BMP fixtures as the tests. It validates each fixture before timing bytes, a reused positioned PSR-7 stream, local file reads and the native header function separately. The native function is a reference cost only; it does not provide the reader's signature, invariant, ownership or PNG CRC guarantees. File creation, stream creation and base64 decoding are outside timed operations.

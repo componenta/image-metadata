@@ -7,18 +7,62 @@ namespace Componenta\Image\Metadata\Benchmarks;
 use Componenta\Image\Metadata\Dimensions;
 use Componenta\Image\Metadata\NativeImageMetadataReader;
 use GuzzleHttp\Psr7\Utils;
-use PhpBench\Attributes\{Iterations, Revs};
+use PhpBench\Attributes\{BeforeMethods, AfterMethods, Iterations, ParamProviders, Revs};
+use Psr\Http\Message\StreamInterface;
+use RuntimeException;
 
 #[Revs(1000), Iterations(5)]
 final class MetadataBench
 {
     private NativeImageMetadataReader $reader;
     private string $bytes;
+    private StreamInterface $stream;
+    private string $path;
 
     public function __construct()
     {
         $this->reader = new NativeImageMetadataReader();
-        $this->bytes = base64_decode('iVBORw0KGgoAAAANSUhEUgAAABAAAAAJCAIAAAC0SDtlAAAAF0lEQVR4nGMUiapgIAUwkaR6VAOtNAAAm08A+NaOeXAAAAAASUVORK5CYII=', true);
+    }
+
+    /** @return iterable<string, array{bytes: string, mime: string}> */
+    public function provideRasters(): iterable
+    {
+        foreach (require __DIR__ . '/../tests/fixtures/raster-images.php' as $name => [$base64, $mime]) {
+            $bytes = base64_decode($base64, true);
+            if ($bytes === false) {
+                throw new RuntimeException('Invalid benchmark fixture.');
+            }
+            yield $name => ['bytes' => $bytes, 'mime' => $mime];
+        }
+        yield 'BMP' => ['bytes' => require __DIR__ . '/../tests/fixtures/bmp.php', 'mime' => 'image/bmp'];
+    }
+
+    /** @param array{bytes: string, mime: string} $params */
+    public function setUp(array $params): void
+    {
+        $this->bytes = $params['bytes'];
+        $metadata = $this->reader->read($this->bytes);
+        if ($metadata === null || $metadata->mimeType->value !== $params['mime']
+            || $metadata->dimensions->width !== 16 || $metadata->dimensions->height !== 9) {
+            throw new RuntimeException('Benchmark fixture must produce correct metadata.');
+        }
+        $this->stream = Utils::streamFor($this->bytes);
+        $this->stream->seek(5);
+        $path = tempnam(sys_get_temp_dir(), 'image-metadata-bench-');
+        if ($path === false) {
+            throw new RuntimeException('Unable to create benchmark file.');
+        }
+        $this->path = $path;
+        if (file_put_contents($this->path, $this->bytes) !== strlen($this->bytes)) {
+            unlink($this->path);
+            throw new RuntimeException('Unable to write benchmark file.');
+        }
+    }
+
+    public function tearDown(): void
+    {
+        $this->stream->close();
+        unlink($this->path);
     }
 
     public function benchAspectRatio(): void
@@ -26,13 +70,27 @@ final class MetadataBench
         (new Dimensions(1920, 1080))->hasSameAspectRatio(new Dimensions(16, 9));
     }
 
+    #[ParamProviders('provideRasters'), BeforeMethods('setUp'), AfterMethods('tearDown')]
     public function benchBytes(): void
     {
         $this->reader->read($this->bytes);
     }
 
+    #[ParamProviders('provideRasters'), BeforeMethods('setUp'), AfterMethods('tearDown')]
     public function benchStream(): void
     {
-        $this->reader->read(Utils::streamFor($this->bytes));
+        $this->reader->read($this->stream);
+    }
+
+    #[ParamProviders('provideRasters'), BeforeMethods('setUp'), AfterMethods('tearDown')]
+    public function benchFile(): void
+    {
+        $this->reader->readFile($this->path);
+    }
+
+    #[ParamProviders('provideRasters'), BeforeMethods('setUp'), AfterMethods('tearDown')]
+    public function benchNativeHeader(): void
+    {
+        getimagesizefromstring($this->bytes);
     }
 }

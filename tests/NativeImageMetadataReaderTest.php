@@ -13,13 +13,7 @@ use GuzzleHttp\Psr7\Utils;
 use PHPUnit\Framework\Assert;
 use Psr\Http\Message\StreamInterface;
 
-dataset('raster images', [
-    'JPEG' => ['/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAJABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDh6KKK9g+eP//Z', 'image/jpeg', 8, 3],
-    'PNG' => ['iVBORw0KGgoAAAANSUhEUgAAABAAAAAJCAIAAAC0SDtlAAAAF0lEQVR4nGMUiapgIAUwkaR6VAOtNAAAm08A+NaOeXAAAAAASUVORK5CYII=', 'image/png', 8, 3],
-    'GIF' => ['R0lGODdhEAAJAIEAABRaeAAAAAAAAAAAACwAAAAAEAAJAAAIFgABCBxIsKDBgwgTKlzIsKHDhxARBgQAOw==', 'image/gif', null, null],
-    'WebP' => ['UklGRjYAAABXRUJQVlA4ICoAAACQAQCdASoQAAkAAUAmJaACdLoAA5gA/vSIh/VcnYnxw/+Ur92XpJ0eAAA=', 'image/webp', null, null],
-    'AVIF' => ['AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAADrbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAAAAAAAOcGl0bQAAAAAAAQAAAB5pbG9jAAAAAEQAAAEAAQAAAAEAAAETAAAAKgAAAChpaW5mAAAAAAABAAAAGmluZmUCAAAAAAEAAGF2MDFDb2xvcgAAAABqaXBycAAAAEtpcGNvAAAAFGlzcGUAAAAAAAAAEAAAAAkAAAAQcGl4aQAAAAADCAgIAAAADGF2MUOBAAwAAAAAE2NvbHJuY2x4AAEADQAGgAAAABdpcG1hAAAAAAAAAAEAAQQBAoMEAAAAMm1kYXQSAAoJGAz+GiAhoNCAMhsUx4eGZQIIIJ5QAAAAOtxBfmJJ4REi57M7bLo=', 'image/avif', null, null],
-]);
+dataset('raster images', require __DIR__ . '/fixtures/raster-images.php');
 
 test('bytes, files and positioned streams yield identical encoded metadata', function (string $base64, string $mime, ?int $depth, ?int $channels): void {
     $bytes = base64_decode($base64, true);
@@ -53,9 +47,7 @@ test('bytes, files and positioned streams yield identical encoded metadata', fun
 
 test('BMP uses bits per pixel, not bits per color sample', function (): void {
     // 16x9 24-bit Windows BMP. The 48-byte rows need no padding.
-    $bytes = 'BM' . pack('VvvV', 486, 0, 0, 54)
-        . pack('VVVvvVVVVVV', 40, 16, 9, 1, 24, 0, 432, 0, 0, 0, 0)
-        . str_repeat("\x78\x5a\x14", 144);
+    $bytes = require __DIR__ . '/fixtures/bmp.php';
     $metadata = (new NativeImageMetadataReader())->read($bytes);
     Assert::assertInstanceOf(ImageMetadata::class, $metadata);
     Assert::assertTrue($metadata->mimeType->equals('image/bmp'));
