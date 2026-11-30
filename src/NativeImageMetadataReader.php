@@ -9,6 +9,7 @@ use Componenta\Mime\MimeTypes\Image;
 use Componenta\Image\Metadata\Exception\ImageMetadataException;
 use Componenta\Image\Metadata\Internal\FixedRasterHeaders;
 use Componenta\Image\Metadata\Internal\AvifFileType;
+use Componenta\Image\Metadata\Internal\AvifMetadataPrefix;
 use Componenta\Image\Metadata\Internal\JpegFrameHeader;
 use Componenta\Stdlib\FileReader;
 use Componenta\Stdlib\StreamReader;
@@ -78,9 +79,13 @@ final readonly class NativeImageMetadataReader implements ImageMetadataReaderInt
     private function prefixDecision(): \Closure
     {
         $jpegOffset = 2;
+        $avifOffset = 0;
+        $avifBoxes = 0;
+        /** @var Image|null $format */
+        $format = null;
 
-        return function (#[\SensitiveParameter] string $prefix) use (&$jpegOffset): bool|int {
-            $format = ImageSignature::detect($prefix);
+        return function (#[\SensitiveParameter] string $prefix) use (&$jpegOffset, &$avifOffset, &$avifBoxes, &$format): bool|int {
+            $format ??= ImageSignature::detect($prefix);
             if ($format === Image::Jpeg) {
                 $result = JpegFrameHeader::probe($prefix, $jpegOffset);
 
@@ -94,7 +99,7 @@ final readonly class NativeImageMetadataReader implements ImageMetadataReaderInt
                 }
             }
             if ($format === Image::Avif) {
-                return true;
+                return AvifMetadataPrefix::next($prefix, $avifOffset, $avifBoxes, $this->maxHeaderBytes);
             }
             if ($format === null) {
                 $size = AvifFileType::size($prefix);

@@ -78,3 +78,92 @@ test('AVIF primary dimensions retain the exact unsigned 32-bit field on 64-bit P
     Assert::assertSame([4294967295, 16], [$value->dimensions->width, $value->dimensions->height]);
     Assert::assertTrue($value->dimensions->exceedsPixelCount(1000000000));
 });
+
+
+test('AVIF reads through a complete primary metadata box without acquiring its pixel payload', function (bool $extended, bool $precedingFree): void {
+    $fixture = require __DIR__ . '/fixtures/raster-images.php';
+    $bytes = base64_decode($fixture['AVIF'][0], true);
+    Assert::assertIsString($bytes);
+    $ftypSize = unpack('Nsize', $bytes)['size'];
+    $metaSize = unpack('Nsize', $bytes, $ftypSize)['size'];
+    Assert::assertSame('meta', substr($bytes, $ftypSize + 4, 4));
+
+    // The following tests concern only header acquisition: item data offsets
+    // are not used by the native metadata parser.
+    $meta = substr($bytes, $ftypSize, $metaSize);
+    if ($extended) {
+        $meta = pack('N', 1) . 'meta' . pack('NN', 0, $metaSize + 8) . substr($meta, 8);
+    }
+    $free = $precedingFree ? pack('N', 61) . 'free' . str_repeat('x', 53) : '';
+    $prefix = substr($bytes, 0, $ftypSize) . $free . $meta;
+    $position = 0;
+    $stream = $this->createMock(\Psr\Http\Message\StreamInterface::class);
+    $stream->method('isReadable')->willReturn(true);
+    $stream->method('isSeekable')->willReturn(true);
+    $stream->expects($this->once())->method('tell')->willReturn(7);
+    $stream->expects($this->once())->method('rewind');
+    $stream->expects($this->once())->method('seek')->with(7);
+    $stream->method('eof')->willReturn(false);
+    $stream->method('read')->willReturnCallback(static function (int $length) use ($prefix, &$position): string {
+        Assert::assertLessThanOrEqual(strlen($prefix), $position + $length, 'Unnecessary payload read.');
+        $chunk = substr($prefix, $position, min($length, 11));
+        $position += strlen($chunk);
+        return $chunk;
+    });
+
+    $reader = new NativeImageMetadataReader();
+    $value = $reader->read($stream);
+    Assert::assertInstanceOf(ImageMetadata::class, $value);
+    Assert::assertSame([16, 9], [$value->dimensions->width, $value->dimensions->height]);
+    Assert::assertSame(strlen($prefix), $position);
+    Assert::assertEquals($value, $reader->read($prefix . str_repeat('x', 1048576)));
+
+    $path = tempnam(sys_get_temp_dir(), 'avif-prefix-');
+    Assert::assertIsString($path);
+    try {
+        $file = $prefix . pack('N', 108) . 'free' . str_repeat('x', 100);
+        Assert::assertSame(strlen($file), file_put_contents($path, $file));
+        Assert::assertEquals($value, $reader->readFile($path));
+    } finally {
+        unlink($path);
+    }
+})->with([false, true])->with([false, true]);
+
+test('AVIF retains the native bounded-prefix result for ambiguous or incomplete top-level boxes', function (string $layout): void {
+    $fixture = require __DIR__ . '/fixtures/raster-images.php';
+    $bytes = base64_decode($fixture['AVIF'][0], true);
+    Assert::assertIsString($bytes);
+    $ftypSize = unpack('Nsize', $bytes)['size'];
+    $metaSize = unpack('Nsize', $bytes, $ftypSize)['size'];
+    $ftyp = substr($bytes, 0, $ftypSize);
+    $meta = substr($bytes, $ftypSize, $metaSize);
+    $bytes = match ($layout) {
+        'zero-size meta' => $ftyp . pack('N', 0) . substr($meta, 4),
+        'unsupported meta version' => $ftyp . pack('N', 12) . "meta\x01\0\0\0" . $meta,
+        'oversized meta' => $ftyp . pack('N', 0x7fffffff) . substr($meta, 4),
+        'oversized extended box' => $ftyp . pack('N', 1) . 'free' . pack('NN', 1, 0) . $meta,
+        'invalid box size' => $ftyp . pack('N', 4) . 'free' . $meta,
+        'many boxes' => $ftyp . str_repeat(pack('N', 8) . 'free', 129) . $meta,
+    };
+    foreach ([33, 40, 48, 256, 4096] as $limit) {
+        $diagnostic = false;
+        set_error_handler(static function () use (&$diagnostic): bool {
+            $diagnostic = true;
+            return true;
+        }, E_WARNING | E_NOTICE);
+        try {
+            $native = getimagesizefromstring(substr($bytes, 0, $limit));
+        } finally {
+            restore_error_handler();
+        }
+        $expected = $diagnostic || $native === false || $native[0] < 1 || $native[1] < 1
+            || $native['mime'] !== 'image/avif' ? null : [$native[0], $native[1]];
+        $reader = new NativeImageMetadataReader($limit);
+        $value = $reader->read($bytes);
+        Assert::assertSame($expected, $value === null ? null : [$value->dimensions->width, $value->dimensions->height], $layout . ':' . $limit);
+        $stream = Utils::streamFor($bytes);
+        $stream->seek(3);
+        Assert::assertEquals($value, $reader->read($stream));
+        Assert::assertSame(3, $stream->tell());
+    }
+})->with(['zero-size meta', 'unsupported meta version', 'oversized meta', 'oversized extended box', 'invalid box size', 'many boxes']);
