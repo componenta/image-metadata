@@ -44,6 +44,9 @@ test('WebP rejects false dimensions from malformed first-chunk headers', functio
     'lossless short declared chunk' => [webpHeaderFixture('VP8L', "\x2f" . pack('V', 0), 4)],
     'lossy invalid start code' => [webpHeaderFixture('VP8 ', str_repeat("\0", 6) . pack('v2', 16, 9))],
     'lossy inter frame' => [webpHeaderFixture('VP8 ', "\x11\0\0\x9d\x01\x2a" . pack('v2', 16, 9))],
+    'lossy unknown profile' => [webpHeaderFixture('VP8 ', "\x18\0\0\x9d\x01\x2a" . pack('v2', 16, 9), 100)],
+    'lossy invisible frame' => [webpHeaderFixture('VP8 ', "\0\0\0\x9d\x01\x2a" . pack('v2', 16, 9), 100)],
+    'lossy first partition exceeds chunk' => [webpHeaderFixture('VP8 ', "\x30\x0b\0\x9d\x01\x2a" . pack('v2', 16, 9), 99)],
     'lossy zero width' => [webpHeaderFixture('VP8 ', "\x10\0\0\x9d\x01\x2a" . pack('v2', 0, 9))],
     'lossy short declared chunk' => [webpHeaderFixture('VP8 ', "\x10\0\0\x9d\x01\x2a" . pack('v2', 16, 9), 9)],
     'RIFF too small' => [webpHeaderFixture('VP8L', "\x2f" . pack('V', 0), 5, 16)],
@@ -152,3 +155,16 @@ test('fixed formats stop reading after the probe rather than touching unrelated 
     ['BM' . pack('VvvV', 54, 0, 0, 54) . pack('VVVvv', 40, 16, 9, 1, 24), 'image/bmp', 16, 9],
     [webpHeaderFixture('VP8L', "\x2f" . pack('V', 15 | (8 << 14)), 100), 'image/webp', 16, 9],
 ]);
+
+
+test('VP8 first partition is bounded by the declared payload, not the available probe', function (): void {
+    // A profile-3 visible key frame declaring a 90-byte first partition.
+    $tag = substr(pack('V', (90 << 5) | 0x16), 0, 3);
+    $payload = $tag . "\x9d\x01\x2a" . pack('v2', 16, 9);
+    $reader = new NativeImageMetadataReader();
+
+    $valid = $reader->read(webpHeaderFixture('VP8 ', $payload, 100));
+    Assert::assertInstanceOf(ImageMetadata::class, $valid);
+    Assert::assertSame([16, 9], [$valid->dimensions->width, $valid->dimensions->height]);
+    Assert::assertNull($reader->read(webpHeaderFixture('VP8 ', $payload, 99)));
+});

@@ -99,7 +99,14 @@ final class FixedRasterHeaders
             $height = 1 + (ord($bytes[22]) >> 6) + (ord($bytes[23]) << 2) + ((ord($bytes[24]) & 0x0f) << 10);
         } elseif ($type === 'VP8 ') {
             if ($chunkSize < 10 || strlen($bytes) < 30
-                || (ord($bytes[20]) & 1) !== 0 || substr($bytes, 23, 3) !== "\x9d\x01\x2a") {
+                || substr($bytes, 23, 3) !== "\x9d\x01\x2a") {
+                return null;
+            }
+            $tag = self::uint24($bytes, 20);
+            // RFC 6386 section 9.1: key-frame type, supported profile,
+            // displayable frame and first partition bounded by the payload.
+            if (($tag & 1) !== 0 || (($tag >> 1) & 7) > 3
+                || ($tag & 0x10) === 0 || ($tag >> 5) > $chunkSize - 10) {
                 return null;
             }
             $width = ord($bytes[26]) | ((ord($bytes[27]) & 0x3f) << 8);

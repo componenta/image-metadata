@@ -123,7 +123,6 @@ final readonly class NativeImageMetadataReader implements ImageMetadataReaderInt
         if ($format === Image::Jpeg) {
             $bitDepth = $nativeBits;
             $channels = isset($info['channels']) && $info['channels'] > 0 ? $info['channels'] : null;
-
         }
 
         return new ImageMetadata(self::mimeType($format), new Dimensions($info[0], $info[1]), $bitDepth, $channels);
