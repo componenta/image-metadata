@@ -84,3 +84,71 @@ test('BMP dimension and depth interpretation is exact for Windows and OS/2', fun
         Assert::assertSame(4294967295, $reader->read($bmp(16, 4294967295, 9, 24))?->dimensions->width);
     }
 });
+
+test('fixed raster readers never emit diagnostics for any truncated header', function (): void {
+    $headers = [
+        "GIF89a" . pack('vvCCC', 16, 9, 0, 0, 0),
+        'BM' . pack('VvvV', 26, 0, 0, 26) . pack('Vvvvv', 12, 16, 9, 1, 24),
+        'BM' . pack('VvvV', 54, 0, 0, 54) . pack('VVVvv', 40, 16, 9, 1, 24),
+        webpHeaderFixture('VP8L', "\x2f" . pack('V', 0), 100),
+        webpHeaderFixture('VP8 ', "\x10\0\0\x9d\x01\x2a" . pack('v2', 16, 9), 100),
+        webpHeaderFixture('VP8X', "\0\0\0\0\x0f\0\0\x08\0\0"),
+    ];
+    $reader = new NativeImageMetadataReader();
+    set_error_handler(static function (int $severity, string $message): never {
+        throw new ErrorException($message, 0, $severity);
+    });
+    try {
+        foreach ($headers as $header) {
+            for ($length = 0; $length < strlen($header); ++$length) {
+                Assert::assertNull($reader->read(substr($header, 0, $length)), bin2hex($header) . ':' . $length);
+            }
+            Assert::assertInstanceOf(ImageMetadata::class, $reader->read($header));
+        }
+    } finally {
+        restore_error_handler();
+    }
+});
+
+test('WebP extended canvas area is checked exactly at the unsigned 32-bit boundary', function (): void {
+    $u24 = static fn (int $value): string => substr(pack('V', $value), 0, 3);
+    $header = static fn (int $width, int $height): string => webpHeaderFixture(
+        'VP8X', "\0\0\0\0" . $u24($width - 1) . $u24($height - 1),
+    );
+    $reader = new NativeImageMetadataReader();
+    $value = $reader->read($header(65535, 65537));
+    Assert::assertInstanceOf(ImageMetadata::class, $value);
+    Assert::assertSame([65535, 65537], [$value->dimensions->width, $value->dimensions->height]);
+    Assert::assertNull($reader->read($header(65536, 65536)));
+});
+
+test('fixed formats stop reading after the probe rather than touching unrelated payload', function (string $header, string $mime, int $width, int $height): void {
+    $bytes = str_pad($header, 33, 'x');
+    $stream = $this->createMock(\Psr\Http\Message\StreamInterface::class);
+    $stream->method('isReadable')->willReturn(true);
+    $stream->method('isSeekable')->willReturn(true);
+    $stream->expects($this->once())->method('tell')->willReturn(14);
+    $stream->expects($this->once())->method('rewind');
+    $stream->expects($this->once())->method('seek')->with(14);
+    $stream->method('eof')->willReturn(false);
+    $stream->expects($this->once())->method('read')->with(33)->willReturn($bytes);
+    $stream->expects($this->never())->method('close');
+    $reader = new NativeImageMetadataReader();
+    $value = $reader->read($stream);
+    Assert::assertInstanceOf(ImageMetadata::class, $value);
+    Assert::assertSame($mime, $value->mimeType->value);
+    Assert::assertSame([$width, $height], [$value->dimensions->width, $value->dimensions->height]);
+
+    $path = tempnam(sys_get_temp_dir(), 'fixed-meta-');
+    Assert::assertIsString($path);
+    try {
+        Assert::assertSame(1033, file_put_contents($path, $bytes . str_repeat('x', 1000)));
+        Assert::assertEquals($value, $reader->readFile($path));
+    } finally {
+        unlink($path);
+    }
+})->with([
+    ["GIF89a" . pack('vvCCC', 16, 9, 0, 0, 0), 'image/gif', 16, 9],
+    ['BM' . pack('VvvV', 54, 0, 0, 54) . pack('VVVvv', 40, 16, 9, 1, 24), 'image/bmp', 16, 9],
+    [webpHeaderFixture('VP8L', "\x2f" . pack('V', 15 | (8 << 14)), 100), 'image/webp', 16, 9],
+]);
