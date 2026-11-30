@@ -8,6 +8,8 @@ use Componenta\Image\Metadata\ImageMetadata;
 use Componenta\Image\Metadata\NativeImageMetadataReader;
 use Componenta\Stdlib\Exception\FileExceptionInterface;
 use Componenta\Stdlib\Exception\StreamExceptionInterface;
+use Componenta\Stdlib\Exception\StreamPositionRestoreException;
+use Componenta\Stdlib\Exception\StreamReadException;
 use GuzzleHttp\Psr7\NoSeekStream;
 use GuzzleHttp\Psr7\Utils;
 use PHPUnit\Framework\Assert;
@@ -622,3 +624,44 @@ test('many short JPEG segments are acquired in bounded read-ahead steps without 
     Assert::assertLessThanOrEqual(strlen($header) + 256, $position);
     Assert::assertLessThanOrEqual(43, $calls);
 });
+
+
+test('metadata inspection preserves both read and restoration failures without closing the caller stream', function (bool $readFails): void {
+    $header = pngHeader();
+    $readError = new RuntimeException('Source read failed.');
+    $restoreError = new RuntimeException('Source position could not be restored.');
+    $stream = $this->createMock(StreamInterface::class);
+    $stream->method('isReadable')->willReturn(true);
+    $stream->method('isSeekable')->willReturn(true);
+    $stream->expects($this->once())->method('tell')->willReturn(9);
+    $stream->expects($this->once())->method('rewind');
+    $stream->expects($this->once())->method('seek')->with(9)->willThrowException($restoreError);
+    $stream->method('eof')->willReturn(false);
+    $stream->expects($this->never())->method('close');
+    $stream->expects($this->never())->method('detach');
+    $calls = 0;
+    $stream->expects($this->exactly($readFails ? 2 : 1))->method('read')->willReturnCallback(
+        static function (int $length) use ($header, $readFails, $readError, &$calls): string {
+            ++$calls;
+            if ($calls === 1) {
+                Assert::assertSame(33, $length);
+                return $readFails ? substr($header, 0, 8) : $header;
+            }
+            Assert::assertSame(25, $length);
+            throw $readError;
+        },
+    );
+
+    try {
+        (new NativeImageMetadataReader())->read($stream);
+        Assert::fail('Restoration failure must not be reported as metadata or null.');
+    } catch (StreamPositionRestoreException $failure) {
+        Assert::assertSame($restoreError, $failure->getPrevious());
+        if ($readFails) {
+            Assert::assertInstanceOf(StreamReadException::class, $failure->readFailure);
+            Assert::assertSame($readError, $failure->readFailure->getPrevious());
+        } else {
+            Assert::assertNull($failure->readFailure);
+        }
+    }
+})->with([false, true]);

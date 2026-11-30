@@ -440,3 +440,51 @@ test('AVIF rejects impossible ipma counts even when the native parser reaches it
     'unsigned record count exceeds declared box' => [0xffff, 0xffff, 32, false],
     'remaining record headers cannot fit' => [0, 2, 32, false],
 ]);
+
+
+test('valid AVIF with high primary item IDs reports exact dimensions when the native backend supports them', function (int $id): void {
+    // Independently encoded 37x19 AVIF. All four item ID fields were
+    // changed consistently and the decoded pixels were checked against
+    // the original image with Pillow 12.3. No AV1 payload was modified.
+    $bytes = base64_decode('AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAADrbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAAAAAAAOcGl0bQAAAAABAAAAAB5pbG9jAAAAAEQAAAEBAAAAAAEAAAETAAAAKwAAAChpaW5mAAAAAAABAAAAGmluZmUCAAAAAQAAAGF2MDFDb2xvcgAAAABqaXBycAAAAEtpcGNvAAAAFGlzcGUAAAAAAAAAJQAAABMAAAAQcGl4aQAAAAADCAgIAAAADGF2MUOBAAwAAAAAE2NvbHJuY2x4AAEADQAGgAAAABdpcG1hAAAAAAAAAAEBAAQBAoMEAAAAM21kYXQSAAoJGBUkk0QENBoQMhwUx4eGZQIIIJ5QAAAAx5O05wWGIlnM6bC7MMwc', true);
+    Assert::assertIsString($bytes);
+    foreach ([89, 107, 147, 260] as $position) {
+        Assert::assertSame("\x01\x00", substr($bytes, $position, 2));
+        $bytes = substr_replace($bytes, pack('n', $id), $position, 2);
+    }
+
+    // The native AVIF backend in current PHP versions stores item IDs
+    // in eight bits. Do not lock future PHP versions into this limitation.
+    $diagnostic = false;
+    set_error_handler(static function () use (&$diagnostic): bool {
+        $diagnostic = true;
+        return true;
+    }, E_WARNING | E_NOTICE);
+    try {
+        $native = getimagesizefromstring(substr($bytes, 0, 267));
+    } finally {
+        restore_error_handler();
+    }
+
+    $reader = new NativeImageMetadataReader();
+    $value = $reader->read($bytes);
+    if ($id === 255 || (!$diagnostic && $native !== false)) {
+        Assert::assertInstanceOf(ImageMetadata::class, $value);
+        Assert::assertSame('image/avif', $value->mimeType->value);
+        Assert::assertSame([37, 19], [$value->dimensions->width, $value->dimensions->height]);
+    } else {
+        Assert::assertNull($value);
+    }
+    $stream = Utils::streamFor($bytes);
+    $stream->seek(4);
+    Assert::assertEquals($value, $reader->read($stream));
+    Assert::assertSame(4, $stream->tell());
+    $path = tempnam(sys_get_temp_dir(), 'avif-high-id-');
+    Assert::assertIsString($path);
+    try {
+        Assert::assertSame(strlen($bytes), file_put_contents($path, $bytes));
+        Assert::assertEquals($value, $reader->readFile($path));
+    } finally {
+        unlink($path);
+    }
+})->with([255, 256, 257, 65535]);
