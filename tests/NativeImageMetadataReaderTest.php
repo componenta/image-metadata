@@ -110,7 +110,8 @@ test('header inspection never reads more than the budget', function (): void {
     $stream->expects($this->never())->method('detach');
 
     Assert::assertEquals($reader->read($bytes), $reader->read($stream));
-    Assert::assertSame(64, $read);
+    // A PNG result needs exactly the complete IHDR, not the entire budget.
+    Assert::assertSame(33, $read);
     Assert::assertSame(7, $position);
     Assert::assertNull((new NativeImageMetadataReader(8))->read($bytes));
 
@@ -371,4 +372,70 @@ test('large non-PNG strings retain the complete bounded prefix for late metadata
     Assert::assertSame('image/jpeg', $metadata->mimeType->value);
     Assert::assertSame([16, 9], [$metadata->dimensions->width, $metadata->dimensions->height]);
     Assert::assertEquals($reader->read($source), $metadata);
+});
+
+
+test('fixed-size PNG headers use only necessary stream bytes and never read unrelated payload', function (bool $valid): void {
+    $header = pngHeader(2048, 1536, 8, 2);
+    if (!$valid) {
+        $header = substr_replace($header, chr(ord($header[32]) ^ 1), 32, 1);
+    }
+    $stream = $this->createMock(StreamInterface::class);
+    $stream->method('isReadable')->willReturn(true);
+    $stream->method('isSeekable')->willReturn(true);
+    $stream->expects($this->once())->method('tell')->willReturn(123);
+    $stream->expects($this->once())->method('rewind');
+    $stream->expects($this->once())->method('seek')->with(123);
+    $stream->method('eof')->willReturn(false);
+    // A later read would fail. No unrelated payload may be touched.
+    $stream->expects($this->once())->method('read')->with(33)->willReturn($header);
+    $stream->expects($this->never())->method('close');
+    $metadata = (new NativeImageMetadataReader())->read($stream);
+    if ($valid) {
+        Assert::assertInstanceOf(ImageMetadata::class, $metadata);
+        Assert::assertSame('image/png', $metadata->mimeType->value);
+        Assert::assertSame([2048, 1536, 8, 3], [
+            $metadata->dimensions->width, $metadata->dimensions->height,
+            $metadata->bitDepth, $metadata->channels,
+        ]);
+    } else {
+        Assert::assertNull($metadata);
+    }
+})->with([true, false]);
+
+test('JPEG continues reading the original stream within the shared budget', function (): void {
+    $fixtures = require __DIR__ . '/fixtures/raster-images.php';
+    $bytes = base64_decode($fixtures['JPEG'][0], true);
+    Assert::assertIsString($bytes);
+    $stream = Utils::streamFor($bytes);
+    $stream->seek(13);
+    $reader = new NativeImageMetadataReader();
+    $metadata = $reader->read($stream);
+    Assert::assertInstanceOf(ImageMetadata::class, $metadata);
+    Assert::assertSame([16, 9], [$metadata->dimensions->width, $metadata->dimensions->height]);
+    Assert::assertEquals($reader->read($bytes), $metadata);
+    Assert::assertSame(13, $stream->tell());
+});
+
+test('failure after the initial non-PNG probe is not mistaken for absent metadata', function (): void {
+    $cause = new RuntimeException('Source failed after probe.');
+    $stream = $this->createMock(StreamInterface::class);
+    $stream->method('isReadable')->willReturn(true);
+    $stream->method('isSeekable')->willReturn(true);
+    $stream->expects($this->once())->method('tell')->willReturn(4);
+    $stream->expects($this->once())->method('rewind');
+    $stream->expects($this->once())->method('seek')->with(4);
+    $stream->method('eof')->willReturn(false);
+    $stream->expects($this->exactly(2))->method('read')->willReturnCallback(static function (int $length) use ($cause): string {
+        if ($length === 33) {
+            return "\xff\xd8\xff" . str_repeat("\0", 30);
+        }
+        throw $cause;
+    });
+    try {
+        (new NativeImageMetadataReader())->read($stream);
+        Assert::fail('An I/O error was swallowed.');
+    } catch (StreamExceptionInterface $error) {
+        Assert::assertSame($cause, $error->getPrevious());
+    }
 });

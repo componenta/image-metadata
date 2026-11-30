@@ -29,9 +29,13 @@ final readonly class NativeImageMetadataReader implements ImageMetadataReaderInt
     public function read(#[\SensitiveParameter] string|StreamInterface $content): ?ImageMetadata
     {
         if ($content instanceof StreamInterface) {
-            return $this->inspect(
-                StreamReader::readPrefix($content, $this->maxHeaderBytes, StreamReadMode::PreservePosition),
-            );
+            return $this->inspect(StreamReader::readAdaptivePrefix(
+                $content,
+                min(self::PNG_HEADER_BYTES, $this->maxHeaderBytes),
+                $this->maxHeaderBytes,
+                self::requiresMore(...),
+                StreamReadMode::PreservePosition,
+            ));
         }
 
         // The PNG path validates exactly the signature and the complete IHDR
@@ -52,7 +56,18 @@ final readonly class NativeImageMetadataReader implements ImageMetadataReaderInt
     #[\Override]
     public function readFile(string $path): ?ImageMetadata
     {
-        return $this->inspect(FileReader::readPrefix($path, $this->maxHeaderBytes));
+        return $this->inspect(FileReader::readAdaptivePrefix(
+            $path,
+            min(self::PNG_HEADER_BYTES, $this->maxHeaderBytes),
+            $this->maxHeaderBytes,
+            self::requiresMore(...),
+        ));
+    }
+
+    /** Only PNG has a fully checked, fixed-size header in this implementation. */
+    private static function requiresMore(#[\SensitiveParameter] string $prefix): bool
+    {
+        return ImageSignature::detect($prefix) !== Image::Png;
     }
 
     private function inspect(#[\SensitiveParameter] string $bytes): ?ImageMetadata

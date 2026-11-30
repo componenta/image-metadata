@@ -16,7 +16,7 @@ composer require componenta/image-metadata:^1.0
 | FileImageMetadataReaderInterface | readFile(string $path): ?ImageMetadata |
 | NativeImageMetadataReader | Implements both contracts; constructor accepts int $maxHeaderBytes = 1048576. |
 
-Strings passed to read are always binary content, never paths. The positive header budget applies to all sources. Seekable streams are read from the beginning and restored on success and failure; nonseekable streams are rejected without consuming data. Caller-owned streams are never closed. File reads use authorized local regular paths, not URLs or stream wrappers.
+Strings passed to read are always binary content, never paths. The positive header budget is an upper bound for all sources, not a required number of bytes. PNG needs only its fixed 33-byte header; the file and stream readers extend their initial probe on the same opened source only for other formats. Errors in bytes that are not needed and never read do not affect a result. Seekable streams are read from the beginning and restored on success and failure; nonseekable streams are rejected without consuming data. Caller-owned streams are never closed. File reads use authorized local regular paths, not URLs or stream wrappers.
 
 The implementation reuses Componenta File Reader and Stream Reader for bounded I/O. MIME types are instances of Componenta\Mime\MimeType from componenta/mime-type. It does not run a separate MIME detector.
 
