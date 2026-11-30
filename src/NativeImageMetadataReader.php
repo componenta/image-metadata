@@ -162,7 +162,7 @@ final readonly class NativeImageMetadataReader implements ImageMetadataReaderInt
         }
 
         if ($diagnostic || $info === false || $info[0] < 1 || $info[1] < 1
-            || $info['mime'] !== $format->value || AvifPrimaryExtentGuard::hasConflict($bytes)) {
+            || $info['mime'] !== $format->value || AvifPrimaryExtentGuard::rejects($bytes)) {
             return null;
         }
 

@@ -5,14 +5,15 @@ declare(strict_types=1);
 namespace Componenta\Image\Metadata\Internal;
 
 /**
- * Reject contradictory primary-item associations that libavifinfo may resolve
- * by order of appearance. This is not a second image metadata decoder.
+ * Reject ambiguous primary-item associations and provably malformed child
+ * boundaries that libavifinfo may ignore after retrieving its features.
+ * This is not a second image metadata decoder.
  *
  * @internal
  */
 final class AvifPrimaryExtentGuard
 {
-    public static function hasConflict(#[\SensitiveParameter] string $bytes): bool
+    public static function rejects(#[\SensitiveParameter] string $bytes): bool
     {
         $ftyp = AvifFileType::size($bytes);
         if ($ftyp === null) {
@@ -33,7 +34,8 @@ final class AvifPrimaryExtentGuard
         $primary = null;
         $properties = null;
         $multipleProperties = false;
-        foreach (BmffBox::walk($bytes, $start, $end) as $box) {
+        $children = BmffBox::walk($bytes, $start, $end);
+        foreach ($children as $box) {
             if ($box->type === 'iprp') {
                 // HEIF permits at most one iprp in a meta box. Property indexes
                 // are local to its ipco; libavifinfo can otherwise merge separate
@@ -64,6 +66,9 @@ final class AvifPrimaryExtentGuard
             }
             $primary = $id;
         }
+        if (!$children->getReturn()) {
+            return true;
+        }
         if ($primary === null) {
             return false;
         }
@@ -76,7 +81,8 @@ final class AvifPrimaryExtentGuard
     {
         $indexes = [];
         $containerSeen = false;
-        foreach (BmffBox::walk($bytes, $box->payload, $box->end) as $child) {
+        $children = BmffBox::walk($bytes, $box->payload, $box->end);
+        foreach ($children as $child) {
             if ($child->type !== 'ipco') {
                 continue;
             }
@@ -86,15 +92,21 @@ final class AvifPrimaryExtentGuard
             }
             $containerSeen = true;
             $index = 1;
-            foreach (BmffBox::walk($bytes, $child->payload, $child->end) as $property) {
-                if ($property->type === 'ispe') {
+            $propertyBoxes = BmffBox::walk($bytes, $child->payload, $child->end);
+            foreach ($propertyBoxes as $property) {
+                // Beyond the 15-bit ipma index range, check only the box
+                // framing. Such a property cannot be associated with an item.
+                if ($index <= 0x7fff && $property->type === 'ispe') {
                     $indexes[$index] = true;
                 }
-                // ipma can represent at most a 15-bit property index.
-                if (++$index > 0x7fff) {
-                    break;
-                }
+                ++$index;
             }
+            if (!$propertyBoxes->getReturn()) {
+                return true;
+            }
+        }
+        if (!$children->getReturn()) {
+            return true;
         }
         if ($indexes === []) {
             return false;

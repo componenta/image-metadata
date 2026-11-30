@@ -35,3 +35,27 @@ test('BMFF walking stops at a malformed child rather than scanning marker-like p
     Assert::assertCount(1, $boxes);
     Assert::assertSame('free', $boxes[0]->type);
 });
+
+
+test('BMFF child walking distinguishes malformed boundaries from incomplete prefixes', function (
+    string $tail,
+    int $declaredLength,
+    bool $plausible,
+): void {
+    $bytes = pack('N', 8) . 'free' . $tail;
+    $walk = BmffBox::walk($bytes, 0, 8 + $declaredLength);
+    iterator_to_array($walk);
+    Assert::assertSame($plausible, $walk->getReturn());
+})->with([
+    'exact end' => ['', 0, true],
+    'incomplete next header' => ["\0\0\0", 8, true],
+    'impossible short declared tail' => ["\0\0\0", 3, false],
+    'child length below header' => [pack('N', 4) . 'free', 8, false],
+    'child overlaps parent boundary' => [pack('N', 20) . 'free', 8, false],
+    'nested zero size' => [pack('N', 0) . 'free', 8, false],
+    'partial extended header' => [pack('N', 1) . 'free' . "\0\0\0\0", 20, true],
+    'extended header cannot fit parent' => [pack('N', 1) . 'free', 12, false],
+    'extended child with high size word' => [pack('N', 1) . 'free' . pack('NN', 1, 24), 24, false],
+    'valid incomplete child payload' => [pack('N', 24) . 'free', 24, true],
+    'valid extended child' => [pack('N', 1) . 'free' . pack('NN', 0, 16), 16, true],
+]);

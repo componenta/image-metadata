@@ -46,7 +46,13 @@ final readonly class BmffBox
         return new self(substr($bytes, $offset + 4, 4), $offset + $header, $offset + $size);
     }
 
-    /** @return \Generator<int, self> */
+    /**
+     * Walk declared child boundaries, without requiring the complete payload.
+     * The generator returns false for a provably invalid boundary, true for
+     * an exact end or a potentially valid but incomplete prefix.
+     *
+     * @return \Generator<int, self, mixed, bool>
+     */
     public static function walk(
         #[\SensitiveParameter] string $bytes,
         int $start,
@@ -57,10 +63,17 @@ final readonly class BmffBox
         while ($available - $start >= 8) {
             $box = self::read($bytes, $start, $end, $allowToEnd);
             if ($box === null) {
-                return;
+                // A partially acquired extended-size header is not a
+                // malformed header if its declared parent has room for it.
+                return $available - $start < 16 && $end - $start >= 16
+                    && substr($bytes, $start, 4) === "\0\0\0\x01";
             }
             yield $box;
             $start = $box->end;
         }
+
+        // A nonempty tail shorter than a basic box header cannot contain a
+        // child, even if its remaining bytes have not yet been acquired.
+        return $start === $end || $end - $start >= 8;
     }
 }

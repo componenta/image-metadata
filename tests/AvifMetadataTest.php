@@ -343,3 +343,60 @@ test('high-bit AVIF association record counts cannot conceal conflicting primary
     Assert::assertNull($reader->read($stream));
     Assert::assertSame(3, $stream->tell());
 })->with([[0x8000, 0], [0xffff, 0xffff]]);
+
+
+test('AVIF rejects malformed child boundaries after the native parser has obtained dimensions', function (string $container, string $tail): void {
+    $fixtures = require __DIR__ . '/fixtures/avif-metadata.php';
+    $bytes = base64_decode($fixtures['independent two-tile grid'][0], true);
+    Assert::assertIsString($bytes);
+    $meta = strpos($bytes, 'meta') - 4;
+    $offset = strpos($bytes, $container) - 4;
+    $length = unpack('Nsize', $bytes, $offset)['size'];
+    $bytes = substr_replace($bytes, $tail, $offset + $length, 0);
+    $bytes = substr_replace($bytes, pack('N', $length + strlen($tail)), $offset, 4);
+    if ($container !== 'meta') {
+        $bytes = substr_replace($bytes, pack('N', unpack('Nsize', $bytes, $meta)['size'] + strlen($tail)), $meta, 4);
+    }
+
+    $reader = new NativeImageMetadataReader();
+    $stream = Utils::streamFor($bytes);
+    $stream->seek(4);
+    Assert::assertNull($reader->read($bytes));
+    Assert::assertNull($reader->read($stream));
+    Assert::assertSame(4, $stream->tell());
+    $path = tempnam(sys_get_temp_dir(), 'avif-child-');
+    Assert::assertIsString($path);
+    try {
+        Assert::assertSame(strlen($bytes), file_put_contents($path, $bytes));
+        Assert::assertNull($reader->readFile($path));
+    } finally {
+        unlink($path);
+    }
+})->with(['meta', 'iprp'])->with([
+    'short tail' => ['xxx'],
+    'invalid size' => [pack('N', 4) . 'free'],
+    'child crosses container end' => [pack('N', 100) . 'free'],
+    'nested size zero' => [pack('N', 0) . 'free'],
+]);
+
+test('AVIF keeps native header-only behavior when a valid trailing box is only partially acquired', function (): void {
+    $fixtures = require __DIR__ . '/fixtures/avif-metadata.php';
+    $bytes = base64_decode($fixtures['independent two-tile grid'][0], true);
+    Assert::assertIsString($bytes);
+    $meta = strpos($bytes, 'meta') - 4;
+    $length = unpack('Nsize', $bytes, $meta)['size'];
+    $end = $meta + $length;
+    $tail = pack('N', 24) . 'free' . str_repeat('x', 16);
+    $bytes = substr_replace($bytes, $tail, $end, 0);
+    $bytes = substr_replace($bytes, pack('N', $length + strlen($tail)), $meta, 4);
+    foreach ([$end, $end + 4, $end + 8, $end + 24] as $limit) {
+        $reader = new NativeImageMetadataReader($limit);
+        $value = $reader->read($bytes);
+        Assert::assertInstanceOf(ImageMetadata::class, $value);
+        Assert::assertSame([128, 64], [$value->dimensions->width, $value->dimensions->height]);
+        $stream = Utils::streamFor($bytes);
+        $stream->seek(3);
+        Assert::assertEquals($value, $reader->read($stream));
+        Assert::assertSame(3, $stream->tell());
+    }
+});
