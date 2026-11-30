@@ -255,3 +255,77 @@ test('repeated reads of different dimensions and formats do not reuse source met
     expect($reader->read(pngHeader(0, 1)))->toBeNull();
     expect($reader->read(pngHeader(16, 9, 8, 2)))->toEqual($first);
 });
+
+test('JPEG metadata returned with a native warning is rejected without leaking diagnostics', function (): void {
+    // A legal SOF0 describes a 16x9 three-component raster; four unexpected
+    // bytes between APP0 and SOF0 produce a recoverable native JPEG warning.
+    $sof = "\xff\xc0\x00\x11\x08\x00\x09\x00\x10\x03\x01\x11\x00\x02\x11\x00\x03\x11\x00";
+    $valid = "\xff\xd8\xff\xe0\x00\x02" . $sof;
+    $invalid = "\xff\xd8\xff\xe0\x00\x02junk" . $sof;
+    $reader = new NativeImageMetadataReader();
+
+    $warnings = [];
+    set_error_handler(static function (int $severity, string $message) use (&$warnings): bool {
+        $warnings[] = [$severity, $message];
+        return true;
+    }, E_WARNING | E_NOTICE);
+    try {
+        $native = getimagesizefromstring($invalid);
+        Assert::assertIsArray($native);
+        Assert::assertSame([16, 9], [$native[0], $native[1]]);
+        Assert::assertNotEmpty($warnings);
+    } finally {
+        restore_error_handler();
+    }
+
+    // A handler returning false delegates to PHP's default diagnostic output.
+    // Capture that output too, not just calls to the application's handler.
+    $display = ini_set('display_errors', '1');
+    $log = ini_set('log_errors', '0');
+    $reporting = error_reporting(E_ALL);
+    $caller = static function (): never {
+        throw new LogicException('Native image diagnostics escaped the reader.');
+    };
+    set_error_handler($caller);
+    ob_start();
+    try {
+        Assert::assertSame(16, $reader->read($valid)?->dimensions->width);
+        Assert::assertNull($reader->read($invalid));
+        Assert::assertSame('', ob_get_contents());
+        $installed = set_error_handler(static fn (): bool => true);
+        restore_error_handler();
+        Assert::assertSame($caller, $installed);
+        Assert::assertSame(9, $reader->read($valid)?->dimensions->height);
+    } finally {
+        ob_end_clean();
+        restore_error_handler();
+        error_reporting($reporting);
+        if ($display !== false) {
+            ini_set('display_errors', $display);
+        }
+        if ($log !== false) {
+            ini_set('log_errors', $log);
+        }
+    }
+});
+
+test('unavailable native backend is distinct from unsupported input', function (): void {
+    if (!function_exists('proc_open')) {
+        $this->markTestSkipped('Subprocess support unavailable.');
+    }
+
+    $process = proc_open(
+        [PHP_BINARY, '-d', 'disable_functions=getimagesizefromstring', __DIR__ . '/fixtures/disabled-native.php'],
+        [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+        $pipes,
+    );
+    Assert::assertIsResource($process);
+    fclose($pipes[0]);
+    $stdout = stream_get_contents($pipes[1]);
+    $stderr = stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    Assert::assertSame(0, proc_close($process), (string) $stderr);
+    Assert::assertSame('', $stderr);
+    Assert::assertSame("Native failure distinguished from unavailable metadata.\n", $stdout);
+});
