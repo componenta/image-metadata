@@ -57,3 +57,5 @@ The benchmark matrix uses the same independently encoded 16×9 JPEG, PNG, GIF, W
 The large-source benchmark uses complete 2048×1536 RGB PNG and BMP files of at least 9 MiB. It compares 64-byte and 1 MiB inspection budgets across binary strings, memory-backed PSR-7 streams and local files. Setup validates dimensions and source equivalence outside the timed operations. File measurements use a warm local filesystem; they are not cold-storage latency measurements. Zlib is required only by development benchmarks.
 
 The large PNG benchmark also measures the full-prefix strategy on the same runner, using the existing bounded prefix operations followed by inspection of the returned bytes. This is a strategy comparison, not a byte-for-byte benchmark of the historical implementation.
+
+The variable-header benchmark uses JPEG files larger than 2 MiB with valid comment segments before or after SOF, and an AVIF file padded with a trailing free box. It compares staged string/stream/file inspection with full-prefix acquisition at a 1 MiB budget. It measures header I/O, not pixel decoding or historical byte-for-byte implementation cost.
