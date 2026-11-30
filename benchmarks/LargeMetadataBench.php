@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Componenta\Image\Metadata\Benchmarks;
 
 use Componenta\Image\Metadata\NativeImageMetadataReader;
+use Componenta\Stdlib\FileReader;
+use Componenta\Stdlib\StreamReader;
+use Componenta\Stdlib\StreamReadMode;
 use GuzzleHttp\Psr7\Utils;
 use PhpBench\Attributes\{BeforeMethods, AfterMethods, Iterations, ParamProviders, Revs};
 use Psr\Http\Message\StreamInterface;
@@ -21,6 +24,7 @@ final class LargeMetadataBench
     private const int HEIGHT = 1536;
 
     private NativeImageMetadataReader $reader;
+    private int $budget;
     private string $bytes;
     private StreamInterface $stream;
     private string $path;
@@ -38,7 +42,8 @@ final class LargeMetadataBench
     /** @param array{format: string, budget: int} $params */
     public function setUp(array $params): void
     {
-        $this->reader = new NativeImageMetadataReader($params['budget']);
+        $this->budget = $params['budget'];
+        $this->reader = new NativeImageMetadataReader($this->budget);
         $this->bytes = $params['format'] === 'png' ? self::png() : self::bmp();
         $native = getimagesizefromstring($this->bytes);
         $metadata = $this->reader->read($this->bytes);
@@ -102,6 +107,32 @@ final class LargeMetadataBench
     public function benchLargeFile(): void
     {
         $this->reader->readFile($this->path);
+    }
+
+    /** @return iterable<string, array{format: string, budget: int}> */
+    public function provideFullPrefixReference(): iterable
+    {
+        yield 'PNG-1048576' => ['format' => 'png', 'budget' => 1048576];
+    }
+
+    // Same-run reference for the previous full-prefix strategy. Inspecting
+    // an already bounded string has no file/stream acquisition overhead.
+    #[ParamProviders('provideFullPrefixReference'), BeforeMethods('setUp'), AfterMethods('tearDown')]
+    public function benchFullPrefixBytes(): void
+    {
+        $this->reader->read(substr($this->bytes, 0, $this->budget));
+    }
+
+    #[ParamProviders('provideFullPrefixReference'), BeforeMethods('setUp'), AfterMethods('tearDown')]
+    public function benchFullPrefixStream(): void
+    {
+        $this->reader->read(StreamReader::readPrefix($this->stream, $this->budget, StreamReadMode::PreservePosition));
+    }
+
+    #[ParamProviders('provideFullPrefixReference'), BeforeMethods('setUp'), AfterMethods('tearDown')]
+    public function benchFullPrefixFile(): void
+    {
+        $this->reader->read(FileReader::readPrefix($this->path, $this->budget));
     }
 
     private static function png(): string
