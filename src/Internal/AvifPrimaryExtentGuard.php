@@ -31,7 +31,20 @@ final class AvifPrimaryExtentGuard
     private static function inspectMeta(string $bytes, int $start, int $end): bool
     {
         $primary = null;
+        $properties = null;
+        $multipleProperties = false;
         foreach (BmffBox::walk($bytes, $start, $end) as $box) {
+            if ($box->type === 'iprp') {
+                // HEIF permits at most one iprp in a meta box. Property indexes
+                // are local to its ipco; libavifinfo can otherwise merge separate
+                // index spaces and report a different item's spatial extent.
+                if ($properties !== null) {
+                    $multipleProperties = true;
+                } else {
+                    $properties = $box;
+                }
+                continue;
+            }
             if ($box->type !== 'pitm' || min(strlen($bytes), $box->end) - $box->payload < 4) {
                 continue;
             }
@@ -55,50 +68,44 @@ final class AvifPrimaryExtentGuard
             return false;
         }
 
-        $hits = 0;
-        $propertiesSeen = false;
-        foreach (BmffBox::walk($bytes, $start, $end) as $box) {
-            if ($box->type !== 'iprp') {
+        return $multipleProperties
+            || ($properties !== null && self::inspectProperties($bytes, $properties, $primary));
+    }
+
+    private static function inspectProperties(string $bytes, BmffBox $box, string $primary): bool
+    {
+        $indexes = [];
+        $containerSeen = false;
+        foreach (BmffBox::walk($bytes, $box->payload, $box->end) as $child) {
+            if ($child->type !== 'ipco') {
                 continue;
             }
-            // HEIF permits at most one iprp in a meta box. Property indexes
-            // are local to its ipco; libavifinfo can otherwise merge separate
-            // index spaces and report a different item's spatial extent.
-            if ($propertiesSeen) {
+            // The property index is relative to the single ipco in iprp.
+            if ($containerSeen) {
                 return true;
             }
-            $propertiesSeen = true;
-            $indexes = [];
-            $containerSeen = false;
-            foreach (BmffBox::walk($bytes, $box->payload, $box->end) as $child) {
-                if ($child->type !== 'ipco') {
-                    continue;
+            $containerSeen = true;
+            $index = 1;
+            foreach (BmffBox::walk($bytes, $child->payload, $child->end) as $property) {
+                if ($property->type === 'ispe') {
+                    $indexes[$index] = true;
                 }
-                // The property index is relative to the single ipco in iprp.
-                if ($containerSeen) {
+                // ipma can represent at most a 15-bit property index.
+                if (++$index > 0x7fff) {
+                    break;
+                }
+            }
+        }
+        if ($indexes === []) {
+            return false;
+        }
+
+        $hits = 0;
+        foreach (BmffBox::walk($bytes, $box->payload, $box->end) as $child) {
+            if ($child->type === 'ipma') {
+                $hits += self::associationCount($bytes, $child, $primary, $indexes);
+                if ($hits > 1) {
                     return true;
-                }
-                $containerSeen = true;
-                $index = 1;
-                foreach (BmffBox::walk($bytes, $child->payload, $child->end) as $property) {
-                    if ($property->type === 'ispe') {
-                        $indexes[$index] = true;
-                    }
-                    // ipma can represent at most a 15-bit property index.
-                    if (++$index > 0x7fff) {
-                        break;
-                    }
-                }
-            }
-            if ($indexes === []) {
-                continue;
-            }
-            foreach (BmffBox::walk($bytes, $box->payload, $box->end) as $child) {
-                if ($child->type === 'ipma') {
-                    $hits += self::associationCount($bytes, $child, $primary, $indexes);
-                    if ($hits > 1) {
-                        return true;
-                    }
                 }
             }
         }

@@ -97,3 +97,24 @@ test('separate item-property index spaces cannot establish unambiguous primary d
     $bytes = extentGuardMeta($prefix . ($before ? $extra . $original : $original . $extra));
     Assert::assertTrue(AvifPrimaryExtentGuard::hasConflict($bytes));
 })->with([true, false]);
+
+
+test('the primary identifier and item properties need not be encountered in a particular order by the conflict guard', function (bool $conflict): void {
+    $properties = extentGuardProperties(
+        extentGuardIspe(128, 64) . extentGuardIspe(64, 64),
+        extentGuardAssociation(1, $conflict ? [1, 2] : [1]),
+    );
+    Assert::assertSame($conflict, AvifPrimaryExtentGuard::hasConflict(extentGuardMeta($properties . extentGuardPrimary())));
+    Assert::assertSame($conflict, AvifPrimaryExtentGuard::hasConflict(extentGuardMeta(extentGuardPrimary() . $properties)));
+})->with([true, false]);
+
+test('the conflict guard checks later metadata without interpreting free-box payloads as properties', function (): void {
+    $properties = extentGuardProperties(extentGuardIspe(), extentGuardAssociation(1, [1]));
+    $padding = str_repeat(extentGuardBox('free'), 1024);
+    $fake = extentGuardBox('free', extentGuardPrimary(2) . $properties);
+    $children = extentGuardPrimary() . $padding . $fake . $properties . $padding;
+    Assert::assertFalse(AvifPrimaryExtentGuard::hasConflict(extentGuardMeta($children)));
+    Assert::assertTrue(AvifPrimaryExtentGuard::hasConflict(extentGuardMeta($children . extentGuardPrimary(2))));
+    Assert::assertTrue(AvifPrimaryExtentGuard::hasConflict(extentGuardMeta($children . $properties)));
+    Assert::assertFalse(AvifPrimaryExtentGuard::hasConflict(extentGuardMeta(extentGuardPrimary() . $padding)));
+});
