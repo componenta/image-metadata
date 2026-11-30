@@ -16,7 +16,7 @@ composer require componenta/image-metadata:^1.0
 | FileImageMetadataReaderInterface | readFile(string $path): ?ImageMetadata |
 | NativeImageMetadataReader | Implements both contracts; constructor accepts int $maxHeaderBytes = 1048576. |
 
-Strings passed to read are always binary content, never paths. The positive header budget is an upper bound for all sources, not a required number of bytes. PNG, GIF, BMP and WebP use a fixed probe of at most 33 bytes. JPEG and AVIF (including an incomplete leading ftyp box) may need the rest of the budget. A complete probe without any supported signature or possible leading ftyp box is rejected without reading more bytes. The file and stream readers extend their probe on the same opened source. Errors in bytes that are not needed and never read do not affect a result.
+Strings passed to read are always binary content, never paths. The positive header budget is an upper bound for all sources, not a required number of bytes. PNG, GIF, BMP and WebP use a fixed probe of at most 33 bytes. JPEG extends its prefix only as needed through the first complete frame header, with at most 256-byte read-ahead at unresolved marker boundaries. A complete non-AVIF ftyp or a declared ftyp that cannot fit the budget is rejected without reading the remaining bytes. Recognized AVIF may require the rest of the budget. The file and stream readers extend their probe on the same opened source. Errors in bytes that are not needed and never read do not affect a result.
 
 The implementation reuses Componenta File Reader and Stream Reader for bounded I/O. MIME types are instances of Componenta\Mime\MimeType from componenta/mime-type. It does not run a separate MIME detector.
 

@@ -95,3 +95,17 @@ test('every truncation of the complete JPEG frame header is a negative result wi
         restore_error_handler();
     }
 });
+
+
+test('JPEG marker fill can cross inspection stages without being mistaken for segment data', function (): void {
+    $bytes = "\xff\xd8" . str_repeat("\xff", 1200) . "\x01" . jpegMetadataFrame();
+    $reader = new NativeImageMetadataReader(strlen($bytes));
+    $value = $reader->read($bytes);
+    Assert::assertInstanceOf(ImageMetadata::class, $value);
+    Assert::assertSame([16, 9], [$value->dimensions->width, $value->dimensions->height]);
+    $stream = Utils::streamFor($bytes . 'tail');
+    $stream->seek(4);
+    Assert::assertEquals($value, $reader->read($stream));
+    Assert::assertSame(4, $stream->tell());
+    Assert::assertNull((new NativeImageMetadataReader(strlen($bytes) - 1))->read($bytes));
+});

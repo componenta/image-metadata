@@ -10,45 +10,66 @@ use Componenta\Image\Metadata\Dimensions;
 final class JpegFrameHeader
 {
     /** @return array{Dimensions, int, int}|null */
-    public static function read(#[\SensitiveParameter] string $bytes): ?array
+    public static function read(#[\SensitiveParameter] string $bytes, int $limit = PHP_INT_MAX): ?array
     {
-        $size = strlen($bytes);
-        $offset = 2; // The caller already checked the SOI signature.
+        $offset = 2;
+        $result = self::probe($bytes, $offset, $limit);
+
+        return is_array($result) ? $result : null;
+    }
+
+    /**
+     * Inspect from the last completed segment boundary. An integer requests
+     * more bytes, an array is terminal metadata, null is a terminal rejection.
+     * The caller bounds every request by its inspection budget.
+     *
+     * @return array{Dimensions, int, int}|positive-int|null
+     */
+    public static function probe(#[\SensitiveParameter] string $bytes, int &$offset, int $limit = PHP_INT_MAX): array|int|null
+    {
+        $size = min(strlen($bytes), $limit);
 
         while ($offset < $size && $bytes[$offset] === "\xff") {
-            $offset += strspn($bytes, "\xff", $offset);
-            if ($offset >= $size) {
-                return null;
+            $markerOffset = $offset + strspn($bytes, "\xff", $offset, $size - $offset);
+            if ($markerOffset >= $size) {
+                // Keep one marker-prefix byte and never scan a long fill run
+                // again. Small bounded read-ahead avoids one I/O call per FF.
+                $offset = $size - 1;
+                return $size + 256;
             }
 
-            $marker = ord($bytes[$offset++]);
-            // TEM is standalone. Restart markers and stuffed FF bytes are
-            // only meaningful inside entropy-coded data. No SOF after SOS
-            // or EOI is used to infer the dimensions of this image.
+            $marker = ord($bytes[$markerOffset]);
+            $afterMarker = $markerOffset + 1;
+            // Keep the last FF when a marker's header is incomplete.
+            $offset = $markerOffset - 1;
             if ($marker === 0x01) {
+                $offset = $afterMarker;
                 continue;
             }
             if ($marker < 0xc0 || ($marker >= 0xd0 && $marker <= 0xda)
-                || $marker === 0xde || $size - $offset < 2) {
+                || $marker === 0xde
+                || in_array($marker, [0xc5, 0xc6, 0xc7, 0xcd, 0xce, 0xcf], true)) {
                 return null;
+            }
+            if ($size - $afterMarker < 2) {
+                return $afterMarker + 2;
             }
 
-            $length = self::uint16($bytes, $offset);
-            if ($length < 2 || $length > $size - $offset) {
+            $length = self::uint16($bytes, $afterMarker);
+            if ($length < 2) {
                 return null;
             }
-            if (in_array($marker, [0xc5, 0xc6, 0xc7, 0xcd, 0xce, 0xcf], true)) {
-                // A differential frame's size is not the final hierarchical
-                // image size; do not report its dimensions as that image.
-                return null;
+            if ($length > $size - $afterMarker) {
+                return $afterMarker + $length;
             }
             if (in_array($marker, [0xc0, 0xc1, 0xc2, 0xc3, 0xc9, 0xca, 0xcb], true)) {
-                return self::frame($bytes, $offset, $length, $marker);
+                return self::frame($bytes, $afterMarker, $length, $marker);
             }
-            $offset += $length;
+            $offset = $afterMarker + $length;
         }
 
-        return null;
+        // At a segment boundary the next marker may require a modest read-ahead.
+        return $offset === $size ? $size + 256 : null;
     }
 
     /** @return array{Dimensions, int, int}|null */

@@ -8,6 +8,7 @@ use Componenta\Mime\MimeType;
 use Componenta\Mime\MimeTypes\Image;
 use Componenta\Image\Metadata\Exception\ImageMetadataException;
 use Componenta\Image\Metadata\Internal\FixedRasterHeaders;
+use Componenta\Image\Metadata\Internal\AvifFileType;
 use Componenta\Image\Metadata\Internal\JpegFrameHeader;
 use Componenta\Stdlib\FileReader;
 use Componenta\Stdlib\StreamReader;
@@ -35,22 +36,31 @@ final readonly class NativeImageMetadataReader implements ImageMetadataReaderInt
                 $content,
                 min(self::FIXED_HEADER_BYTES, $this->maxHeaderBytes),
                 $this->maxHeaderBytes,
-                self::requiresMore(...),
+                $this->prefixDecision(),
                 StreamReadMode::PreservePosition,
             ));
         }
 
-        // Fixed-size header formats do not need a copy of the complete
-        // inspection budget. JPEG and AVIF may require a longer prefix.
-        if ($this->maxHeaderBytes > self::FIXED_HEADER_BYTES
-            && strlen($content) > $this->maxHeaderBytes) {
-            $header = substr($content, 0, self::FIXED_HEADER_BYTES);
-            if (!self::requiresMore($header)) {
-                return $this->inspect($header);
-            }
+        $limit = min(strlen($content), $this->maxHeaderBytes);
+        $prefix = substr($content, 0, min(self::FIXED_HEADER_BYTES, $limit));
+        if (ImageSignature::detect($prefix) === Image::Jpeg) {
+            // The JPEG parser accepts an absolute bound; do not copy a large
+            // string or inspect any byte beyond the budget.
+            return self::inspectJpeg($content, $limit);
         }
 
-        return $this->inspect(substr($content, 0, $this->maxHeaderBytes));
+        // Fixed headers stop at the probe. An ISO BMFF ftyp may require a
+        // second, exact extent before deciding whether native AVIF is needed.
+        $decide = $this->prefixDecision();
+        while (strlen($prefix) < $limit) {
+            $next = $decide($prefix);
+            if ($next === false) {
+                break;
+            }
+            $prefix = substr($content, 0, $next === true ? $limit : min($limit, $next));
+        }
+
+        return $this->inspect($prefix);
     }
 
     #[\Override]
@@ -60,17 +70,33 @@ final readonly class NativeImageMetadataReader implements ImageMetadataReaderInt
             $path,
             min(self::FIXED_HEADER_BYTES, $this->maxHeaderBytes),
             $this->maxHeaderBytes,
-            self::requiresMore(...),
+            $this->prefixDecision(),
         ));
     }
 
-    /** JPEG and AVIF require variable-length inspection. An incomplete AVIF ftyp can be longer than the probe. */
-    private static function requiresMore(#[\SensitiveParameter] string $prefix): bool
+    /** @return \Closure(string): (bool|int) */
+    private function prefixDecision(): \Closure
     {
-        return match (ImageSignature::detect($prefix)) {
-            Image::Jpeg, Image::Avif => true,
-            null => substr($prefix, 4, 4) === 'ftyp',
-            default => false,
+        $jpegOffset = 2;
+
+        return function (#[\SensitiveParameter] string $prefix) use (&$jpegOffset): bool|int {
+            $format = ImageSignature::detect($prefix);
+            if ($format === Image::Jpeg) {
+                $result = JpegFrameHeader::probe($prefix, $jpegOffset);
+
+                return is_int($result) ? min($result, $this->maxHeaderBytes) : false;
+            }
+            if ($format === Image::Avif) {
+                return true;
+            }
+            if ($format === null) {
+                $size = AvifFileType::size($prefix);
+                if ($size !== null && $size > strlen($prefix) && $size <= $this->maxHeaderBytes) {
+                    return $size;
+                }
+            }
+
+            return false;
         };
     }
 
@@ -100,14 +126,7 @@ final readonly class NativeImageMetadataReader implements ImageMetadataReaderInt
         }
 
         if ($format === Image::Jpeg) {
-            $header = JpegFrameHeader::read($bytes);
-
-            return $header === null ? null : new ImageMetadata(
-                self::mimeType($format),
-                $header[0],
-                $header[1],
-                $header[2],
-            );
+            return self::inspectJpeg($bytes);
         }
 
         if (!function_exists('getimagesizefromstring')
@@ -135,6 +154,18 @@ final readonly class NativeImageMetadataReader implements ImageMetadataReaderInt
         }
 
         return new ImageMetadata(self::mimeType($format), new Dimensions($info[0], $info[1]));
+    }
+
+    private static function inspectJpeg(#[\SensitiveParameter] string $bytes, int $limit = PHP_INT_MAX): ?ImageMetadata
+    {
+        $header = JpegFrameHeader::read($bytes, $limit);
+
+        return $header === null ? null : new ImageMetadata(
+            self::mimeType(Image::Jpeg),
+            $header[0],
+            $header[1],
+            $header[2],
+        );
     }
 
     /** Parse the fixed-size PNG IHDR; do not read or decompress image data. */

@@ -26,7 +26,7 @@ jobs:
           composer config repositories.file-reader vcs https://github.com/componenta/file-reader
           composer config repositories.resource-stream-reader vcs https://github.com/componenta/resource-stream-reader
           composer config repositories.stream-reader vcs https://github.com/componenta/stream-reader
-          composer require --no-interaction --no-update 'componenta/mime-type:dev-main#58713e32641f522412ac6070a6d78e814f8cbcba as 1.0.0' 'componenta/file-reader:dev-main#20e9244dd4642b0da298c25b07eeae94e039ae7e as 1.0.0' 'componenta/stream-reader:dev-main#d473e398f497a0b86023b9ac089d2d4d6bffbd9d as 1.0.0' 'componenta/resource-stream-reader:dev-main#f4d885bd7e58967e816959b69d9ff9b874f526b5 as 1.0.0'
+          composer require --no-interaction --no-update 'componenta/mime-type:dev-main#58713e32641f522412ac6070a6d78e814f8cbcba as 1.0.0' 'componenta/file-reader:dev-main#d61fcfe5b12a8cbf26c600580a02d43f7cbce3fb as 1.0.0' 'componenta/stream-reader:dev-main#d9b97e92c5ab8b88864d200c6a3cde7c945a270c as 1.0.0' 'componenta/resource-stream-reader:dev-main#f4d885bd7e58967e816959b69d9ff9b874f526b5 as 1.0.0'
       - run: composer install --no-interaction --prefer-dist
       - run: composer check
       - run: vendor/bin/pest --coverage --min=90

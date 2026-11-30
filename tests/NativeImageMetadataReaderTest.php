@@ -428,7 +428,7 @@ test('failure after the initial non-PNG probe is not mistaken for absent metadat
     $stream->method('eof')->willReturn(false);
     $stream->expects($this->exactly(2))->method('read')->willReturnCallback(static function (int $length) use ($cause): string {
         if ($length === 33) {
-            return "\xff\xd8\xff" . str_repeat("\0", 30);
+            return "\xff\xd8\xff\xe1" . pack('n', 100) . str_repeat("\0", 27);
         }
         throw $cause;
     });
@@ -460,4 +460,82 @@ test('unsupported signatures do not acquire an unrelated large payload', functio
     ["II*\0"], // TIFF is not in the reader's supported signature set.
     ["CWS\x09" . str_repeat("\0", 8)],
     ['RIFF' . pack('V', 1000) . 'WAVE'],
+]);
+
+
+test('complete or definitively rejected JPEG in the probe does not read the payload', function (bool $valid): void {
+    $sof = "\xff\xc0\x00\x11\x08\x00\x09\x00\x10\x03\x01\x11\x00\x02\x11\x00\x03\x11\x00";
+    $probe = str_pad($valid ? "\xff\xd8" . $sof : "\xff\xd8\xff\x00", 33, 'x');
+    $stream = $this->createMock(StreamInterface::class);
+    $stream->method('isReadable')->willReturn(true);
+    $stream->method('isSeekable')->willReturn(true);
+    $stream->expects($this->once())->method('tell')->willReturn(7);
+    $stream->expects($this->once())->method('rewind');
+    $stream->expects($this->once())->method('seek')->with(7);
+    $stream->method('eof')->willReturn(false);
+    $stream->expects($this->once())->method('read')->with(33)->willReturn($probe);
+    $value = (new NativeImageMetadataReader())->read($stream);
+    if ($valid) {
+        Assert::assertInstanceOf(ImageMetadata::class, $value);
+        Assert::assertSame([16, 9], [$value->dimensions->width, $value->dimensions->height]);
+    } else {
+        Assert::assertNull($value);
+    }
+})->with([true, false]);
+
+test('JPEG reads a known late SOF extent without acquiring its pixel payload', function (): void {
+    $sof = "\xff\xc0\x00\x11\x08\x00\x09\x00\x10\x03\x01\x11\x00\x02\x11\x00\x03\x11\x00";
+    // SOF begins at offset 30, so the initial probe contains the marker
+    // and only the first length byte. Its complete length is then known.
+    $bytes = "\xff\xd8\xff\xe1" . pack('n', 26) . str_repeat('x', 24) . $sof;
+    Assert::assertSame(49, strlen($bytes));
+    $stream = $this->createMock(StreamInterface::class);
+    $stream->method('isReadable')->willReturn(true);
+    $stream->method('isSeekable')->willReturn(true);
+    $stream->expects($this->once())->method('tell')->willReturn(5);
+    $stream->expects($this->once())->method('rewind');
+    $stream->expects($this->once())->method('seek')->with(5);
+    $stream->method('eof')->willReturn(false);
+    $requests = [];
+    $position = 0;
+    $stream->expects($this->exactly(3))->method('read')->willReturnCallback(static function (int $length) use (&$position, &$requests, $bytes): string {
+        $requests[] = $length;
+        Assert::assertLessThanOrEqual(strlen($bytes), $position + $length);
+        $chunk = substr($bytes, $position, $length);
+        $position += strlen($chunk);
+        return $chunk;
+    });
+    $reader = new NativeImageMetadataReader();
+    $value = $reader->read($stream);
+    Assert::assertInstanceOf(ImageMetadata::class, $value);
+    Assert::assertEquals($reader->read($bytes), $value);
+    Assert::assertSame([33, 1, 15], $requests);
+});
+
+test('unsupported or impossible ftyp stops without reading an unrelated container payload', function (string $bytes, int $budget, array $requests): void {
+    $stream = $this->createMock(StreamInterface::class);
+    $stream->method('isReadable')->willReturn(true);
+    $stream->method('isSeekable')->willReturn(true);
+    $stream->expects($this->once())->method('tell')->willReturn(6);
+    $stream->expects($this->once())->method('rewind');
+    $stream->expects($this->once())->method('seek')->with(6);
+    $stream->method('eof')->willReturn(false);
+    $position = 0;
+    $actual = [];
+    $stream->expects($this->exactly(count($requests)))->method('read')->willReturnCallback(static function (int $length) use ($bytes, &$actual, &$position): string {
+        $actual[] = $length;
+        $chunk = substr($bytes, $position, $length);
+        $position += strlen($chunk);
+        return $chunk;
+    });
+    $reader = new NativeImageMetadataReader($budget);
+    Assert::assertNull($reader->read($stream));
+    Assert::assertNull($reader->read($bytes));
+    Assert::assertSame($requests, $actual);
+})->with([
+    'complete MP4 ftyp' => [pack('N', 20) . 'ftypisom' . pack('N', 0) . 'mp42' . str_repeat('x', 100), 1024, [33]],
+    'long MP4 ftyp' => [pack('N', 48) . 'ftypisom' . pack('N', 0) . str_repeat('mp42', 8) . str_repeat('x', 100), 1024, [33, 15]],
+    'declared box exceeds budget' => [pack('N', 2048) . 'ftypavif' . str_repeat('x', 100), 1024, [33]],
+    'invalid size' => [pack('N', 18) . 'ftypavif' . str_repeat('x', 100), 1024, [33]],
+    'SWF masquerade' => ["CWS\x09ftypavif" . str_repeat('x', 100), 1024, [33]],
 ]);
