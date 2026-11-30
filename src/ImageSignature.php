@@ -2,15 +2,16 @@
 
 declare(strict_types=1);
 
-namespace Componenta\Image\Metadata\Internal;
+namespace Componenta\Image\Metadata;
 
 use Componenta\Detector\MimeTypes\Image;
 
-/** Narrow raster signature gate, not full-format validation. @internal */
+/** Recognize a supported raster signature before invoking a native parser. Not proof of file integrity. */
 final class ImageSignature
 {
     private function __construct() {}
 
+    /** Returns a known raster format, or null; does not inspect dimensions or decode pixels. */
     public static function detect(#[\SensitiveParameter] string $bytes): ?Image
     {
         return match (true) {

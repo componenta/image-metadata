@@ -7,7 +7,6 @@ namespace Componenta\Image\Metadata;
 use Componenta\Detector\MimeType;
 use Componenta\Detector\MimeTypes\Image;
 use Componenta\Image\Metadata\Exception\ImageMetadataException;
-use Componenta\Image\Metadata\Internal\ImageSignature;
 use Componenta\Stdlib\FileReader;
 use Componenta\Stdlib\StreamReader;
 use Componenta\Stdlib\StreamReadMode;

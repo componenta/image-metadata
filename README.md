@@ -20,6 +20,8 @@ Strings passed to read are always binary content, never paths. The positive head
 
 The implementation reuses Componenta File Reader and Stream Reader for bounded I/O. MIME types are instances of Componenta\Detector\MimeType from componenta/mime-type. It does not run a separate MIME detector.
 
+`ImageSignature::detect(string $bytes): ?Componenta\Detector\MimeTypes\Image` recognizes only the supported raster signatures. It is a cheap preflight for processing policies, not a metadata reader or complete format check. Callers must bound the supplied bytes themselves.
+
 ## Result
 
 ImageMetadata is immutable. Its fields:

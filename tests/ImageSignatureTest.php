@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use Componenta\Detector\MimeTypes\Image;
-use Componenta\Image\Metadata\Internal\ImageSignature;
+use Componenta\Image\Metadata\ImageSignature;
 
 test('AVIF signature requires a bounded complete ftyp and a real brand', function (): void {
     expect(ImageSignature::detect(pack('N', 20) . 'ftypmif1' . pack('N', 0) . 'avif'))->toBe(Image::Avif);
