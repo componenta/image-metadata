@@ -46,7 +46,7 @@ test('WebP rejects false dimensions from malformed first-chunk headers', functio
     'lossy inter frame' => [webpHeaderFixture('VP8 ', "\x11\0\0\x9d\x01\x2a" . pack('v2', 16, 9))],
     'lossy unknown profile' => [webpHeaderFixture('VP8 ', "\x18\0\0\x9d\x01\x2a" . pack('v2', 16, 9), 100)],
     'lossy invisible frame' => [webpHeaderFixture('VP8 ', "\0\0\0\x9d\x01\x2a" . pack('v2', 16, 9), 100)],
-    'lossy first partition exceeds chunk' => [webpHeaderFixture('VP8 ', "\x30\x0b\0\x9d\x01\x2a" . pack('v2', 16, 9), 99)],
+    'lossy first partition exceeds chunk' => [webpHeaderFixture('VP8 ', "\x50\x0b\0\x9d\x01\x2a" . pack('v2', 16, 9), 99)],
     'lossy zero width' => [webpHeaderFixture('VP8 ', "\x10\0\0\x9d\x01\x2a" . pack('v2', 0, 9))],
     'lossy short declared chunk' => [webpHeaderFixture('VP8 ', "\x10\0\0\x9d\x01\x2a" . pack('v2', 16, 9), 9)],
     'RIFF too small' => [webpHeaderFixture('VP8L', "\x2f" . pack('V', 0), 5, 16)],
