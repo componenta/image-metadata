@@ -12,22 +12,22 @@ if (function_exists($_SERVER['argv'][1])) {
 }
 $reader = new NativeImageMetadataReader();
 $fixtures = require __DIR__ . '/raster-images.php';
-foreach (['PNG', 'GIF', 'WebP'] as $name) {
+foreach (['PNG', 'GIF', 'WebP', 'JPEG'] as $name) {
     $bytes = base64_decode($fixtures[$name][0], true);
     if ($reader->read($bytes)?->dimensions->width !== 16) {
-        throw new LogicException('Fixed header parsing must remain available: ' . $name);
+        throw new LogicException('Independent header parsing must remain available: ' . $name);
     }
 }
 $bmp = require __DIR__ . '/bmp.php';
 if ($reader->read($bmp)?->dimensions->width !== 16) {
     throw new LogicException('Fixed BMP parsing must remain available.');
 }
-$jpeg = base64_decode($fixtures['JPEG'][0], true);
+$avif = base64_decode($fixtures['AVIF'][0], true);
 if ($reader->read('unsupported') !== null) {
     throw new LogicException('Independent PNG and unsupported-input paths must remain available.');
 }
 try {
-    $reader->read($jpeg);
+    $reader->read($avif);
     throw new LogicException('Expected unavailable native backend failure.');
 } catch (ImageMetadataExceptionInterface $failure) {
     if (!$failure instanceof RuntimeException) {

@@ -8,6 +8,7 @@ use Componenta\Mime\MimeType;
 use Componenta\Mime\MimeTypes\Image;
 use Componenta\Image\Metadata\Exception\ImageMetadataException;
 use Componenta\Image\Metadata\Internal\FixedRasterHeaders;
+use Componenta\Image\Metadata\Internal\JpegFrameHeader;
 use Componenta\Stdlib\FileReader;
 use Componenta\Stdlib\StreamReader;
 use Componenta\Stdlib\StreamReadMode;
@@ -98,6 +99,17 @@ final readonly class NativeImageMetadataReader implements ImageMetadataReaderInt
             );
         }
 
+        if ($format === Image::Jpeg) {
+            $header = JpegFrameHeader::read($bytes);
+
+            return $header === null ? null : new ImageMetadata(
+                self::mimeType($format),
+                $header[0],
+                $header[1],
+                $header[2],
+            );
+        }
+
         if (!function_exists('getimagesizefromstring')
             || !function_exists('set_error_handler') || !function_exists('restore_error_handler')) {
             throw new ImageMetadataException('Native image header inspection is unavailable.');
@@ -122,15 +134,7 @@ final readonly class NativeImageMetadataReader implements ImageMetadataReaderInt
             return null;
         }
 
-        $nativeBits = isset($info['bits']) && $info['bits'] > 0 ? $info['bits'] : null;
-        $bitDepth = null;
-        $channels = null;
-        if ($format === Image::Jpeg) {
-            $bitDepth = $nativeBits;
-            $channels = isset($info['channels']) && $info['channels'] > 0 ? $info['channels'] : null;
-        }
-
-        return new ImageMetadata(self::mimeType($format), new Dimensions($info[0], $info[1]), $bitDepth, $channels);
+        return new ImageMetadata(self::mimeType($format), new Dimensions($info[0], $info[1]));
     }
 
     /** Parse the fixed-size PNG IHDR; do not read or decompress image data. */
