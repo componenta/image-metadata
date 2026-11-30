@@ -162,20 +162,47 @@ test('file I/O failures are not reported as absent metadata', function (): void 
     (new NativeImageMetadataReader())->readFile(sys_get_temp_dir() . '/missing-' . bin2hex(random_bytes(16)));
 });
 
-test('native parser diagnostics do not escape and the caller handler is restored', function (): void {
+test('native AVIF success and rejection restore the caller error handler', function (): void {
+    $fixtures = require __DIR__ . '/fixtures/raster-images.php';
+    $avif = base64_decode($fixtures['AVIF'][0], true);
+    Assert::assertIsString($avif);
+    $invalid = pack('N', 16) . 'ftypavif' . pack('N', 0);
     $calls = 0;
-    set_error_handler(static function () use (&$calls): bool {
+    $caller = static function () use (&$calls): bool {
         ++$calls;
         return true;
-    });
+    };
+    set_error_handler($caller);
     try {
-        Assert::assertNull((new NativeImageMetadataReader())->read("\xff\xd8\xff"));
+        $reader = new NativeImageMetadataReader();
+        Assert::assertNull($reader->read($invalid));
+        Assert::assertSame(16, $reader->read($avif)?->dimensions->width);
         Assert::assertSame(0, $calls);
+        $installed = set_error_handler(static fn (): bool => true);
+        restore_error_handler();
+        Assert::assertSame($caller, $installed);
         trigger_error('test caller handler', E_USER_NOTICE);
         Assert::assertSame(1, $calls);
     } finally {
         restore_error_handler();
     }
+});
+
+test('native AVIF diagnostic or unexpected backend failure does not leak or corrupt the caller handler', function (): void {
+    if (!function_exists('proc_open')) {
+        $this->markTestSkipped('Subprocess support unavailable.');
+    }
+    $process = proc_open([PHP_BINARY, __DIR__ . '/fixtures/avif-native-failure.php'],
+        [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    Assert::assertIsResource($process);
+    fclose($pipes[0]);
+    $stdout = stream_get_contents($pipes[1]);
+    $stderr = stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    Assert::assertSame(0, proc_close($process), (string) $stderr);
+    Assert::assertSame('', $stderr);
+    Assert::assertSame("Native AVIF failure contract verified.\n", $stdout);
 });
 
 test('header budget must be positive', function (int $limit): void {
@@ -257,7 +284,7 @@ test('repeated reads of different dimensions and formats do not reuse source met
     expect($reader->read(pngHeader(16, 9, 8, 2)))->toEqual($first);
 });
 
-test('JPEG metadata returned with a native warning is rejected without leaking diagnostics', function (): void {
+test('JPEG with unexpected marker bytes is rejected even when the native parser recovers', function (): void {
     // A legal SOF0 describes a 16x9 three-component raster; four unexpected
     // bytes between APP0 and SOF0 produce a recoverable native JPEG warning.
     $sof = "\xff\xc0\x00\x11\x08\x00\x09\x00\x10\x03\x01\x11\x00\x02\x11\x00\x03\x11\x00";
