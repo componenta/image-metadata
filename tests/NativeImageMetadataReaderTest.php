@@ -196,9 +196,70 @@ test('metadata rejects invalid value combinations', function (string $type, int 
 })->with([
     ['text/plain', 1, 1, null, null, null],
     ['image/png; x=1', 1, 1, null, null, null],
-    ['image/png', 0, 1, null, null, null],
-    ['image/png', 1, -1, null, null, null],
     ['image/png', 1, 1, 0, null, null],
     ['image/png', 1, 1, null, -1, null],
     ['image/bmp', 1, 1, null, null, 0],
 ]);
+
+
+test('PNG rejects malformed IHDR fields rather than reporting misleading dimensions', function (): void {
+    $reader = new NativeImageMetadataReader();
+    $valid = pngHeader();
+    $header = static function (int $width, int $height, int $depth, int $color, int $compression, int $filter, int $interlace): string {
+        $chunk = 'IHDR' . pack('NNCCCCC', $width, $height, $depth, $color, $compression, $filter, $interlace);
+        return "\x89PNG\r\n\x1a\n" . pack('N', 13) . $chunk . pack('N', crc32($chunk));
+    };
+    foreach ([
+        substr($valid, 0, 32),
+        substr_replace($valid, pack('N', 12), 8, 4),
+        substr_replace($valid, 'IDAT', 12, 4),
+        substr_replace($valid, chr(ord($valid[32]) ^ 1), 32, 1),
+        $header(0x80000000, 9, 8, 2, 0, 0, 0),
+        $header(16, 0x80000000, 8, 2, 0, 0, 0),
+        $header(16, 9, 3, 2, 0, 0, 0),
+        $header(16, 9, 8, 5, 0, 0, 0),
+        $header(16, 9, 8, 2, 1, 0, 0),
+        $header(16, 9, 8, 2, 0, 1, 0),
+        $header(16, 9, 8, 2, 0, 0, 2),
+    ] as $invalid) {
+        expect($reader->read($invalid))->toBeNull();
+    }
+
+    // Header recognition is deliberately independent of IDAT/full image validity.
+    $largest = $reader->read($header(0x7fffffff, 1, 16, 6, 0, 0, 1));
+    expect($largest?->dimensions->width)->toBe(0x7fffffff)
+        ->and($largest?->dimensions->height)->toBe(1)
+        ->and($largest?->bitDepth)->toBe(16)
+        ->and($largest?->channels)->toBe(4);
+    expect((new NativeImageMetadataReader(32))->read($valid))->toBeNull();
+    expect((new NativeImageMetadataReader(33))->read($valid)?->dimensions->width)->toBe(16);
+});
+
+test('Windows BMP negative width is not interpreted as an unsigned raster size', function (): void {
+    $reader = new NativeImageMetadataReader();
+    $bmp = static fn (int $width, int $height, int $depth): string => 'BM'
+        . pack('VvvV', 54, 0, 0, 54)
+        . pack('VVVvvVVVVVV', 40, $width, $height, 1, $depth, 0, 0, 0, 0, 0, 0);
+
+    expect($reader->read($bmp(-16, 9, 24)))->toBeNull();
+    $topDown = $reader->read($bmp(16, -9, 24));
+    expect($topDown?->dimensions->width)->toBe(16)
+        ->and($topDown?->dimensions->height)->toBe(9)
+        ->and($topDown?->bitsPerPixel)->toBe(24);
+    expect($reader->read($bmp(16, 9, 65535))?->bitsPerPixel)->toBeNull();
+});
+
+test('repeated reads of different dimensions and formats do not reuse source metadata', function (): void {
+    $reader = new NativeImageMetadataReader();
+    $first = $reader->read(pngHeader(16, 9, 8, 2));
+    $second = $reader->read(pngHeader(3, 4, 16, 6));
+    expect($first?->dimensions->width)->toBe(16)
+        ->and($first?->dimensions->height)->toBe(9)
+        ->and($first?->channels)->toBe(3)
+        ->and($second?->dimensions->width)->toBe(3)
+        ->and($second?->dimensions->height)->toBe(4)
+        ->and($second?->bitDepth)->toBe(16)
+        ->and($second?->channels)->toBe(4);
+    expect($reader->read(pngHeader(0, 1)))->toBeNull();
+    expect($reader->read(pngHeader(16, 9, 8, 2)))->toEqual($first);
+});

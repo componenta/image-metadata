@@ -46,6 +46,10 @@ final readonly class NativeImageMetadataReader implements ImageMetadataReaderInt
             return null;
         }
 
+        if ($format === Image::Png) {
+            return self::inspectPng($bytes);
+        }
+
         if (!function_exists('getimagesizefromstring')) {
             throw new ImageMetadataException('Native image header inspection is unavailable.');
         }
@@ -76,29 +80,64 @@ final readonly class NativeImageMetadataReader implements ImageMetadataReaderInt
         if ($format === Image::Jpeg) {
             $bitDepth = $nativeBits;
             $channels = isset($info['channels']) && $info['channels'] > 0 ? $info['channels'] : null;
-        } elseif ($format === Image::Png && strlen($bytes) >= 26
-            && substr($bytes, 8, 8) === "\x00\x00\x00\x0dIHDR") {
-            $colorType = ord($bytes[25]);
-            $validDepths = match ($colorType) {
-                0 => [1, 2, 4, 8, 16],
-                2, 4, 6 => [8, 16],
-                3 => [1, 2, 4, 8],
-                default => [],
-            };
-            if (in_array($nativeBits, $validDepths, true)) {
-                $bitDepth = $nativeBits;
-                $channels = match ($colorType) {
-                    0 => 1,
-                    2 => 3,
-                    4 => 2,
-                    6 => 4,
-                    default => null,
-                };
-            }
         } elseif ($format === Image::Bmp) {
-            $bitsPerPixel = $nativeBits;
+            // Windows DIB width is signed. PHP's header parser exposes a
+            // negative width as a large unsigned integer on 64-bit builds.
+            $dibSize = unpack('Vsize', $bytes, 14)['size'] ?? null;
+            if (in_array($dibSize, [40, 52, 56, 108, 124], true) && $info[0] > 0x7fffffff) {
+                return null;
+            }
+            $bitsPerPixel = in_array($nativeBits, [1, 2, 4, 8, 16, 24, 32], true) ? $nativeBits : null;
         }
 
-        return new ImageMetadata(new MimeType($format->value), new Dimensions($info[0], $info[1]), $bitDepth, $channels, $bitsPerPixel);
+        return new ImageMetadata(self::mimeType($format), new Dimensions($info[0], $info[1]), $bitDepth, $channels, $bitsPerPixel);
     }
+
+    /** Parse the fixed-size PNG IHDR; do not read or decompress image data. */
+    private static function inspectPng(#[\SensitiveParameter] string $bytes): ?ImageMetadata
+    {
+        if (strlen($bytes) < 33 || substr($bytes, 8, 8) !== "\x00\x00\x00\x0dIHDR") {
+            return null;
+        }
+        $width = unpack('Nwidth', $bytes, 16)['width'] ?? null;
+        $height = unpack('Nheight', $bytes, 20)['height'] ?? null;
+        if (!is_int($width) || !is_int($height) || $width < 1 || $height < 1
+            || $width > 0x7fffffff || $height > 0x7fffffff) {
+            return null;
+        }
+
+        $depth = ord($bytes[24]);
+        $color = ord($bytes[25]);
+        $allowed = match ($color) {
+            0 => [1, 2, 4, 8, 16],
+            2, 4, 6 => [8, 16],
+            3 => [1, 2, 4, 8],
+            default => [],
+        };
+        if (!in_array($depth, $allowed, true)
+            || $bytes[26] !== "\0" || $bytes[27] !== "\0"
+            || ($bytes[28] !== "\0" && $bytes[28] !== "\x01")
+            || pack('N', crc32(substr($bytes, 12, 17))) !== substr($bytes, 29, 4)) {
+            return null;
+        }
+        $channels = match ($color) {
+            0 => 1,
+            2 => 3,
+            4 => 2,
+            6 => 4,
+            default => null,
+        };
+
+        return new ImageMetadata(self::mimeType(Image::Png), new Dimensions($width, $height), $depth, $channels);
+    }
+
+    /** Reuse only canonical immutable MIME values, never source bytes or metadata. */
+    private static function mimeType(Image $format): MimeType
+    {
+        /** @var array<string, MimeType> $types */
+        static $types = [];
+
+        return $types[$format->value] ??= new MimeType($format->value);
+    }
+
 }

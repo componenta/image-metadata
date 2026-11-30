@@ -46,7 +46,7 @@ Empty content, unsupported signatures, insufficient header bytes, nonpositive di
 
 ## Security and limitations
 
-The signature allowlist precedes the native header parser. It prevents routing arbitrary native parser formats (including compressed SWF) through the image reader. A recognized header does not prove complete file integrity, decodability, animation status, safety, authenticity or suitability for a processor. Byte limits do not establish absolute native memory or runtime limits. Applications must authorize paths, enforce their own input policies and isolate untrusted decoding when appropriate. Metadata dimensions are encoded dimensions, not EXIF-oriented display dimensions.
+The signature allowlist precedes the native header parser. PNG uses a fixed-size IHDR parser: it verifies the chunk length/type, dimensions, standard color/depth combinations, method fields and IHDR CRC without inspecting image data. Windows DIB negative width is rejected; top-down height is normalized to a positive magnitude by PHP. Optional BMP bit depth is reported only for recognized per-pixel values. It prevents routing arbitrary native parser formats (including compressed SWF) through the image reader. A recognized header does not prove complete file integrity, decodability, animation status, safety, authenticity or suitability for a processor. Byte limits do not establish absolute native memory or runtime limits. Applications must authorize paths, enforce their own input policies and isolate untrusted decoding when appropriate. Metadata dimensions are encoded dimensions, not EXIF-oriented display dimensions.
 
 ## Development
 
