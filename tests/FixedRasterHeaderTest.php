@@ -168,3 +168,44 @@ test('VP8 first partition is bounded by the declared payload, not the available 
     Assert::assertSame([16, 9], [$valid->dimensions->width, $valid->dimensions->height]);
     Assert::assertNull($reader->read(webpHeaderFixture('VP8 ', $payload, 99)));
 });
+
+
+test('BMP rejects contradictory plane counts and pixel offsets across all sources', function (int $header, int $planes, int $pixelOffset): void {
+    $fileHeader = 'BM' . pack('VvvV', 100, 0, 0, $pixelOffset);
+    $dib = $header === 12
+        ? pack('Vvvvv', $header, 16, 9, $planes, 24)
+        : pack('VVVvv', $header, 16, 9, $planes, 24);
+    $bytes = $fileHeader . $dib;
+    $reader = new NativeImageMetadataReader();
+    $stream = Utils::streamFor($bytes);
+    $stream->seek(3);
+    Assert::assertNull($reader->read($bytes));
+    Assert::assertNull($reader->read($stream));
+    Assert::assertSame(3, $stream->tell());
+    $path = tempnam(sys_get_temp_dir(), 'bmp-structure-');
+    Assert::assertIsString($path);
+    try {
+        Assert::assertSame(strlen($bytes), file_put_contents($path, $bytes));
+        Assert::assertNull($reader->readFile($path));
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'core zero planes' => [12, 0, 26],
+    'core two planes' => [12, 2, 26],
+    'Windows zero planes' => [40, 0, 54],
+    'Windows two planes' => [40, 2, 54],
+    'OS/2 two planes' => [64, 2, 78],
+    'core pixel data overlaps header' => [12, 1, 25],
+    'Windows pixel data overlaps header' => [40, 1, 53],
+    'OS/2 pixel data overlaps header' => [64, 1, 77],
+    'pixel data starts in file header' => [40, 1, 10],
+]);
+
+test('BMP core bit count is not interpreted as a Windows info-header depth', function (int $depth, ?int $expected): void {
+    $bytes = 'BM' . pack('VvvV', 100, 0, 0, 26)
+        . pack('Vvvvv', 12, 16, 9, 1, $depth);
+    $value = (new NativeImageMetadataReader())->read($bytes);
+    Assert::assertInstanceOf(ImageMetadata::class, $value);
+    Assert::assertSame([16, 9, $expected], [$value->dimensions->width, $value->dimensions->height, $value->bitsPerPixel]);
+})->with([[1, 1], [2, 2], [4, 4], [8, 8], [16, null], [24, 24], [32, null]]);

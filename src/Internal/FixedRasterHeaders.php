@@ -29,9 +29,14 @@ final class FixedRasterHeaders
             return null;
         }
         $header = self::uint32($bytes, 14);
+        $pixelOffset = self::uint32($bytes, 10);
+        if ($header === null || $pixelOffset === null || $header < 12 || $pixelOffset < 14 || $pixelOffset - 14 < $header) {
+            return null;
+        }
         if ($header === 12) {
             $width = ord($bytes[18]) | (ord($bytes[19]) << 8);
             $height = ord($bytes[20]) | (ord($bytes[21]) << 8);
+            $planes = ord($bytes[22]) | (ord($bytes[23]) << 8);
             $depth = ord($bytes[24]) | (ord($bytes[25]) << 8);
         } else {
             // Complete field boundaries of OS/2 2.x and known Windows DIB
@@ -43,6 +48,7 @@ final class FixedRasterHeaders
             }
             $width = self::uint32($bytes, 18);
             $height = self::uint32($bytes, 22);
+            $planes = ord($bytes[26]) | (ord($bytes[27]) << 8);
             $depth = ord($bytes[28]) | (ord($bytes[29]) << 8);
             if ($width === null || $height === null) {
                 return null;
@@ -65,11 +71,15 @@ final class FixedRasterHeaders
             }
         }
 
-        if ($width < 1 || $height < 1) {
+        if ($width < 1 || $height < 1 || $planes !== 1) {
             return null;
         }
 
-        return [new Dimensions($width, $height), in_array($depth, [1, 2, 4, 8, 16, 24, 32], true) ? $depth : null];
+        // The 12-byte core layout does not define 16- or 32-bit pixels.
+        // 2-bit core bitmaps are defined by Windows CE.
+        $depths = $header === 12 ? [1, 2, 4, 8, 24] : [1, 2, 4, 8, 16, 24, 32];
+
+        return [new Dimensions($width, $height), in_array($depth, $depths, true) ? $depth : null];
     }
 
     /** @return array{Dimensions, null}|null */
