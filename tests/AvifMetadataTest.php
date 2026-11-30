@@ -291,3 +291,37 @@ test('AVIF rejects ambiguous primary identifiers or property index containers pr
     Assert::assertNull($reader->read($stream));
     Assert::assertSame(3, $stream->tell());
 })->with([true, false]);
+
+
+test('AVIF rejects multiple item-property containers even when only one associates a primary extent', function (bool $before): void {
+    $fixture = require __DIR__ . '/fixtures/avif-metadata.php';
+    $bytes = base64_decode($fixture['independent two-tile grid'][0], true);
+    Assert::assertIsString($bytes);
+    $meta = strpos($bytes, 'meta') - 4;
+    $iprp = strpos($bytes, 'iprp') - 4;
+    $end = $iprp + unpack('Nsize', $bytes, $iprp)['size'];
+
+    // The extra iprp contains only an unassociated 64x64 extent, at local
+    // property index one. PHP's native parser can confuse it with index one
+    // in the original iprp (the 128x64 primary grid).
+    $ispe = pack('N', 20) . "ispe\0\0\0\0" . pack('NN', 64, 64);
+    $extra = pack('N', strlen($ispe) + 16) . 'iprp'
+        . pack('N', strlen($ispe) + 8) . 'ipco' . $ispe;
+    $bytes = substr_replace($bytes, $extra, $before ? $iprp : $end, 0);
+    $bytes = substr_replace($bytes, pack('N', unpack('Nsize', $bytes, $meta)['size'] + strlen($extra)), $meta, 4);
+
+    $reader = new NativeImageMetadataReader();
+    $stream = Utils::streamFor($bytes);
+    $stream->seek(4);
+    Assert::assertNull($reader->read($bytes));
+    Assert::assertNull($reader->read($stream));
+    Assert::assertSame(4, $stream->tell());
+    $path = tempnam(sys_get_temp_dir(), 'avif-iprp-');
+    Assert::assertIsString($path);
+    try {
+        Assert::assertSame(strlen($bytes), file_put_contents($path, $bytes));
+        Assert::assertNull($reader->readFile($path));
+    } finally {
+        unlink($path);
+    }
+})->with([true, false]);

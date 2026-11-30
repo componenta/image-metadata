@@ -56,10 +56,18 @@ final class AvifPrimaryExtentGuard
         }
 
         $hits = 0;
+        $propertiesSeen = false;
         foreach (BmffBox::walk($bytes, $start, $end) as $box) {
             if ($box->type !== 'iprp') {
                 continue;
             }
+            // HEIF permits at most one iprp in a meta box. Property indexes
+            // are local to its ipco; libavifinfo can otherwise merge separate
+            // index spaces and report a different item's spatial extent.
+            if ($propertiesSeen) {
+                return true;
+            }
+            $propertiesSeen = true;
             $indexes = [];
             $containerSeen = false;
             foreach (BmffBox::walk($bytes, $box->payload, $box->end) as $child) {

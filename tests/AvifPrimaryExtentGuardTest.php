@@ -87,3 +87,13 @@ test('the spatial property index uses the full representable 15-bit range', func
     $bytes = extentGuardMeta(extentGuardPrimary() . extentGuardProperties($properties, $association));
     Assert::assertFalse(AvifPrimaryExtentGuard::hasConflict($bytes));
 });
+
+
+test('separate item-property index spaces cannot establish unambiguous primary dimensions', function (bool $before): void {
+    $original = extentGuardProperties(extentGuardIspe(128, 64), extentGuardAssociation(1, [1]));
+    $extra = extentGuardProperties(extentGuardIspe(64, 64), '');
+    $prefix = extentGuardPrimary();
+    Assert::assertFalse(AvifPrimaryExtentGuard::hasConflict(extentGuardMeta($prefix . $original)));
+    $bytes = extentGuardMeta($prefix . ($before ? $extra . $original : $original . $extra));
+    Assert::assertTrue(AvifPrimaryExtentGuard::hasConflict($bytes));
+})->with([true, false]);
