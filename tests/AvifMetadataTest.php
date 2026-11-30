@@ -214,7 +214,7 @@ test('AVIF rejects multiple spatial extent associations for the primary item, re
     } finally {
         unlink($path);
     }
-})->with([[1, 2, 4], [4, 2, 1], [0x81, 2, 0x84], [1, 2, 1]]);
+})->with([[[1, 2, 4]], [[4, 2, 1]], [[0x81, 2, 0x84]], [[1, 2, 1]]]);
 
 test('AVIF primary spatial extents guard supports 32-bit item IDs and 15-bit property indexes', function (bool $conflict): void {
     $fixture = require __DIR__ . '/fixtures/avif-metadata.php';
@@ -266,3 +266,28 @@ test('AVIF rejects a contradictory primary association in a later ipma even if t
     $bytes = substr_replace($bytes, pack('N', unpack('Nsize', $bytes, $meta)['size'] + 1000), $meta, 4);
     Assert::assertNull($reader->read($bytes));
 });
+
+
+test('AVIF rejects ambiguous primary identifiers or property index containers present after the native result', function (bool $primary): void {
+    $fixture = require __DIR__ . '/fixtures/avif-metadata.php';
+    $bytes = base64_decode($fixture['independent two-tile grid'][0], true);
+    Assert::assertIsString($bytes);
+    $meta = strpos($bytes, 'meta') - 4;
+    $iprp = strpos($bytes, 'iprp') - 4;
+    $end = $iprp + unpack('Nsize', $bytes, $iprp)['size'];
+    if ($primary) {
+        $extra = pack('N', 14) . "pitm\0\0\0\0" . pack('n', 2);
+    } else {
+        $extra = pack('N', 8) . 'ipco';
+        $bytes = substr_replace($bytes, pack('N', unpack('Nsize', $bytes, $iprp)['size'] + strlen($extra)), $iprp, 4);
+    }
+    $bytes = substr_replace($bytes, $extra, $end, 0);
+    $bytes = substr_replace($bytes, pack('N', unpack('Nsize', $bytes, $meta)['size'] + strlen($extra)), $meta, 4);
+
+    $reader = new NativeImageMetadataReader();
+    Assert::assertNull($reader->read($bytes));
+    $stream = Utils::streamFor($bytes);
+    $stream->seek(3);
+    Assert::assertNull($reader->read($stream));
+    Assert::assertSame(3, $stream->tell());
+})->with([true, false]);
