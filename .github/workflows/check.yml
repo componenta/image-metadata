@@ -31,3 +31,7 @@ jobs:
       - run: composer check
       - run: vendor/bin/pest --coverage --min=90
       - run: composer bench
+      - name: Measure mutation score
+        if: matrix.php == '8.5'
+        timeout-minutes: 20
+        run: vendor/bin/pest --mutate --everything --parallel --processes=2 --min=90
