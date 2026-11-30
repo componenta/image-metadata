@@ -115,7 +115,11 @@ final class AvifPrimaryExtentGuard
         $hits = 0;
         foreach (BmffBox::walk($bytes, $box->payload, $box->end) as $child) {
             if ($child->type === 'ipma') {
-                $hits += self::associationCount($bytes, $child, $primary, $indexes);
+                $count = self::associationCount($bytes, $child, $primary, $indexes);
+                if ($count === null) {
+                    return true;
+                }
+                $hits += $count;
                 if ($hits > 1) {
                     return true;
                 }
@@ -125,40 +129,58 @@ final class AvifPrimaryExtentGuard
         return false;
     }
 
-    /** @param array<int, true> $indexes */
-    private static function associationCount(string $bytes, BmffBox $box, string $primary, array $indexes): int
+    /**
+     * @param array<int, true> $indexes
+     * @return int|null Number of observed spatial associations, or null when
+     *                  a declared record cannot fit in its own box.
+     */
+    private static function associationCount(string $bytes, BmffBox $box, string $primary, array $indexes): ?int
     {
         $start = $box->payload;
         $end = min(strlen($bytes), $box->end);
-        if ($end - $start < 8) {
+        if ($box->end - $start < 4) {
+            return null;
+        }
+        if ($end - $start < 4) {
             return 0;
         }
         $version = ord($bytes[$start]);
         if ($version > 1) {
             return 0;
         }
+        if ($box->end - $start < 8) {
+            return null;
+        }
+        if ($end - $start < 8) {
+            return 0;
+        }
         $idWidth = $version === 0 ? 2 : 4;
         $wide = (ord($bytes[$start + 3]) & 1) !== 0;
         $propertyWidth = $wide ? 2 : 1;
         $position = $start + 8;
-        // An unsigned 32-bit entry_count can become negative in unpack()
-        // on 32-bit PHP. Interpret it exactly, then cap it by the number of
-        // minimum-sized records that actually fit in this prefix before
-        // converting to a native integer. No declared count drives work
-        // beyond the available bytes.
+        // Interpret the unsigned count exactly even on 32-bit PHP. First
+        // prove that it fits the declared box; only then cast to native int.
+        // An incomplete acquired prefix is not itself a malformed box.
         $declared = ord($bytes[$start + 4]) * 16777216.0
             + (ord($bytes[$start + 5]) << 16)
             + (ord($bytes[$start + 6]) << 8)
             + ord($bytes[$start + 7]);
-        $entries = (int) min($declared, intdiv($end - $position, $idWidth + 1));
+        $minimumRecord = $idWidth + 1;
+        if ($declared > intdiv($box->end - $position, $minimumRecord)) {
+            return null;
+        }
+        $entries = (int) $declared;
         $hits = 0;
-        // Every entry must consume at least the ID and count fields. A corrupt
-        // declared count cannot induce work beyond the available bytes.
-        for ($entry = 0; $entry < $entries && $end - $position >= $idWidth + 1; ++$entry) {
+        // Every iteration consumes actual prefix bytes. Each property list
+        // must leave room for the minimum headers of the remaining entries.
+        for ($entry = 0; $entry < $entries && $end - $position >= $minimumRecord; ++$entry) {
             $id = str_pad(substr($bytes, $position, $idWidth), 4, "\0", STR_PAD_LEFT);
             $count = ord($bytes[$position + $idWidth]);
-            $position += $idWidth + 1;
+            $position += $minimumRecord;
             $length = $count * $propertyWidth;
+            if ($length > $box->end - $position - ($entries - $entry - 1) * $minimumRecord) {
+                return null;
+            }
             if ($id === $primary) {
                 $availableCount = min($count, intdiv($end - $position, $propertyWidth));
                 for ($i = 0; $i < $availableCount; ++$i) {

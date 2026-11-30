@@ -58,21 +58,20 @@ test('the AVIF conflict guard does not invent an ambiguity from absent or unsupp
     'unknown primary version' => [extentGuardMeta(extentGuardBox('pitm', "\x02\0\0\0" . pack('n', 1)) . extentGuardProperties(extentGuardIspe(), extentGuardAssociation(1, [1, 1])))],
     'incomplete primary ID' => [extentGuardMeta(extentGuardBox('pitm', "\x01\0\0\0" . pack('n', 1)) . extentGuardProperties(extentGuardIspe(), extentGuardAssociation(1, [1, 1])))],
     'no spatial property' => [extentGuardMeta(extentGuardPrimary() . extentGuardProperties(extentGuardBox('free'), extentGuardAssociation(1, [1, 1])))],
-    'incomplete association header' => [extentGuardMeta(extentGuardPrimary() . extentGuardProperties(extentGuardIspe(), extentGuardBox('ipma', "\0\0\0\0")))],
     'unknown association version' => [extentGuardMeta(extentGuardPrimary() . extentGuardProperties(extentGuardIspe(), extentGuardBox('ipma', "\x02\0\0\0" . pack('NnCCC', 1, 1, 2, 1, 1))))],
-    'truncated association list with one known property' => [extentGuardMeta(extentGuardPrimary() . extentGuardProperties(extentGuardIspe(), extentGuardAssociation(1, [1], 1, 255)))],
-    'large declared entry count with one complete entry' => [extentGuardMeta(extentGuardPrimary() . extentGuardProperties(extentGuardIspe(), extentGuardAssociation(1, [1], 0x7fffffff)))],
     'nonprimary associations do not determine primary dimensions' => [extentGuardMeta(extentGuardPrimary() . extentGuardProperties(extentGuardIspe() . extentGuardIspe(8, 8), extentGuardAssociation(2, [1, 2]) . extentGuardAssociation(1, [1])))],
 ]);
 
 test('the conflict guard detects two available primary associations even when the remaining list is truncated', function (): void {
     $properties = extentGuardIspe() . extentGuardIspe(8, 8);
-    $association = extentGuardAssociation(1, [1, 2], 1, 255);
+    $association = extentGuardAssociation(1, [1, 2, ...array_fill(0, 253, 0)]);
     $bytes = extentGuardMeta(extentGuardPrimary() . extentGuardProperties($properties, $association));
     Assert::assertTrue(AvifPrimaryExtentGuard::rejects($bytes));
+    Assert::assertTrue(AvifPrimaryExtentGuard::rejects(substr($bytes, 0, -253)));
 
-    // The conflict is not established by the first available association alone.
-    Assert::assertFalse(AvifPrimaryExtentGuard::rejects(substr($bytes, 0, -1)));
+    // The declared box can hold all associations, but the acquired prefix
+    // contains only the first one. No conflict has been established yet.
+    Assert::assertFalse(AvifPrimaryExtentGuard::rejects(substr($bytes, 0, -254)));
 });
 
 test('the spatial property index uses the full representable 15-bit range', function (): void {
@@ -120,10 +119,9 @@ test('the conflict guard checks later metadata without interpreting free-box pay
 });
 
 
-test('AVIF association counts use unsigned semantics independently of native integer width', function (int $high, int $low): void {
-    // All these counts exceed the number of records present. The guard
-    // must still inspect the available associations, rather than treating
-    // a signed-negative count as an empty list.
+test('AVIF rejects unsigned association counts that cannot fit their declared box', function (int $high, int $low): void {
+    // These counts cannot fit the declared box, independently of native
+    // integer size or whether the available association list conflicts.
     $count = pack('n2', $high, $low);
     $properties = extentGuardIspe(128, 64) . extentGuardIspe(64, 64);
     $association = static fn (array $indexes): string => extentGuardBox(
@@ -132,7 +130,7 @@ test('AVIF association counts use unsigned semantics independently of native int
     Assert::assertTrue(AvifPrimaryExtentGuard::rejects(extentGuardMeta(
         extentGuardPrimary() . extentGuardProperties($properties, $association([1, 2])),
     )));
-    Assert::assertFalse(AvifPrimaryExtentGuard::rejects(extentGuardMeta(
+    Assert::assertTrue(AvifPrimaryExtentGuard::rejects(extentGuardMeta(
         extentGuardPrimary() . extentGuardProperties($properties, $association([1])),
     )));
 })->with([[0x7fff, 0xffff], [0x8000, 0], [0xffff, 0xffff]]);
@@ -182,5 +180,28 @@ test('AVIF does not treat an unacquired but plausible child header as malformed'
     $start = strlen($bytes) - strlen($tail);
     for ($i = 0; $i <= strlen($tail); ++$i) {
         Assert::assertFalse(AvifPrimaryExtentGuard::rejects(substr($bytes, 0, $start + $i)));
+    }
+});
+
+
+test('AVIF distinguishes impossible declared association extents from incomplete acquired lists', function (): void {
+    $properties = extentGuardIspe();
+    $wrap = static fn (string $associations): string => extentGuardMeta(
+        extentGuardPrimary() . extentGuardProperties($properties, $associations),
+    );
+
+    Assert::assertTrue(AvifPrimaryExtentGuard::rejects($wrap(extentGuardBox('ipma', "\0\0"))));
+    Assert::assertTrue(AvifPrimaryExtentGuard::rejects($wrap(extentGuardBox('ipma', "\0\0\0\0"))));
+    Assert::assertTrue(AvifPrimaryExtentGuard::rejects($wrap(extentGuardAssociation(1, [1], 2))));
+    Assert::assertTrue(AvifPrimaryExtentGuard::rejects($wrap(extentGuardAssociation(1, [1], 1, 255))));
+
+    // Two entry headers fit, but the first list's length leaves no space
+    // for the second entry.
+    Assert::assertTrue(AvifPrimaryExtentGuard::rejects($wrap(extentGuardAssociation(1, [1, 0, 0], 2))));
+
+    $complete = $wrap(extentGuardAssociation(1, [1, 0, 0]));
+    Assert::assertFalse(AvifPrimaryExtentGuard::rejects($complete));
+    for ($i = 1; $i <= 11; ++$i) {
+        Assert::assertFalse(AvifPrimaryExtentGuard::rejects(substr($complete, 0, -$i)));
     }
 });

@@ -400,3 +400,43 @@ test('AVIF keeps native header-only behavior when a valid trailing box is only p
         Assert::assertSame(3, $stream->tell());
     }
 });
+
+
+test('AVIF rejects impossible ipma counts even when the native parser reaches its internal property limit', function (int $entriesHigh, int $entriesLow, int $count, bool $valid): void {
+    $fixtures = require __DIR__ . '/fixtures/avif-metadata.php';
+    $bytes = base64_decode($fixtures['independent two-tile grid'][0], true);
+    Assert::assertIsString($bytes);
+    $meta = strpos($bytes, 'meta') - 4;
+    $iprp = strpos($bytes, 'iprp') - 4;
+    $ipma = strpos($bytes, 'ipma') - 4;
+    $oldLength = unpack('Nsize', $bytes, $ipma)['size'];
+
+    // Native libavifinfo can stop storing associations after 32 properties,
+    // before detecting that the declared remainder cannot fit.
+    $indexes = "\x01\x02\x03" . str_repeat("\x02", 29);
+    $payload = "ipma\0\0\0\0" . pack('n2nC', $entriesHigh, $entriesLow, 1, $count) . $indexes;
+    $replacement = pack('N', strlen($payload) + 4) . $payload;
+    $delta = strlen($replacement) - $oldLength;
+    $bytes = substr_replace($bytes, $replacement, $ipma, $oldLength);
+    foreach ([$meta, $iprp] as $position) {
+        $bytes = substr_replace($bytes, pack('N', unpack('Nsize', $bytes, $position)['size'] + $delta), $position, 4);
+    }
+
+    $reader = new NativeImageMetadataReader();
+    $value = $reader->read($bytes);
+    if ($valid) {
+        Assert::assertInstanceOf(ImageMetadata::class, $value);
+        Assert::assertSame([128, 64], [$value->dimensions->width, $value->dimensions->height]);
+    } else {
+        Assert::assertNull($value);
+    }
+    $stream = Utils::streamFor($bytes);
+    $stream->seek(4);
+    Assert::assertEquals($value, $reader->read($stream));
+    Assert::assertSame(4, $stream->tell());
+})->with([
+    'one record of 32 associations fits' => [0, 1, 32, true],
+    'property list exceeds declared box' => [0, 1, 255, false],
+    'unsigned record count exceeds declared box' => [0xffff, 0xffff, 32, false],
+    'remaining record headers cannot fit' => [0, 2, 32, false],
+]);
