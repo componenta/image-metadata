@@ -88,9 +88,9 @@ final readonly class NativeImageMetadataReader implements ImageMetadataReaderInt
         return function (#[\SensitiveParameter] string $prefix) use (&$jpegOffset, &$avifOffset, &$avifBoxes, &$format): bool|int {
             $format ??= ImageSignature::detect($prefix);
             if ($format === Image::Jpeg) {
-                $result = JpegFrameHeader::probe($prefix, $jpegOffset);
+                $result = JpegFrameHeader::probe($prefix, $jpegOffset, $this->maxHeaderBytes);
 
-                return is_int($result) ? min($result, $this->maxHeaderBytes) : false;
+                return is_int($result) ? $result : false;
             }
             if ($format === Image::Bmp && strlen($prefix) < 34 && $this->maxHeaderBytes >= 34) {
                 $header = unpack('Vheader', $prefix, 14)['header'] ?? null;

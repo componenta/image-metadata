@@ -566,3 +566,59 @@ test('unsupported or impossible ftyp stops without reading an unrelated containe
     'invalid size' => [pack('N', 18) . 'ftypavif' . str_repeat('x', 100), 1024, [33]],
     'SWF masquerade' => ["CWS\x09ftypavif" . str_repeat('x', 100), 1024, [33]],
 ]);
+
+
+test('JPEG refuses impossible segment extents and frame lengths without another source read', function (int $marker, int $length, int $budget): void {
+    $probe = str_pad("\xff\xd8\xff" . chr($marker) . pack('n', $length), 33, 'x');
+    $stream = $this->createMock(StreamInterface::class);
+    $stream->method('isReadable')->willReturn(true);
+    $stream->method('isSeekable')->willReturn(true);
+    $stream->expects($this->once())->method('tell')->willReturn(7);
+    $stream->expects($this->once())->method('rewind');
+    $stream->expects($this->once())->method('seek')->with(7);
+    $stream->method('eof')->willReturn(false);
+    $stream->expects($this->once())->method('read')->with(33)->willReturn($probe);
+    $stream->expects($this->never())->method('close');
+
+    $reader = new NativeImageMetadataReader($budget);
+    Assert::assertNull($reader->read($stream));
+    Assert::assertNull($reader->read($probe . str_repeat('x', $budget)));
+})->with([
+    'APP exceeds total budget' => [0xe1, 65535, 1024],
+    'COM exceeds total budget' => [0xfe, 1021, 1024],
+    'SOF exceeds budget' => [0xc0, 68, 64],
+    'SOF exceeds possible component count' => [0xc0, 776, 1048576],
+    'SOF length is not 8 plus 3*Nf' => [0xc1, 777, 1048576],
+    'SOF length within maximum but incongruent' => [0xc1, 36, 1048576],
+    'progressive SOF exceeds four components' => [0xc2, 23, 1048576],
+    'arithmetic progressive SOF exceeds four components' => [0xca, 23, 1048576],
+]);
+
+test('many short JPEG segments are acquired in bounded read-ahead steps without losing the SOF', function (): void {
+    $sof = "\xff\xc0\x00\x11\x08\x00\x09\x00\x10\x03\x01\x11\x00\x02\x11\x00\x03\x11\x00";
+    $header = "\xff\xd8" . str_repeat("\xff\xfe\x00\x03x", 2000) . $sof;
+    $bytes = $header . str_repeat('x', 1024);
+    $stream = $this->createMock(StreamInterface::class);
+    $stream->method('isReadable')->willReturn(true);
+    $stream->method('isSeekable')->willReturn(true);
+    $stream->expects($this->once())->method('tell')->willReturn(7);
+    $stream->expects($this->once())->method('rewind');
+    $stream->expects($this->once())->method('seek')->with(7);
+    $position = 0;
+    $calls = 0;
+    $stream->method('eof')->willReturn(false);
+    $stream->method('read')->willReturnCallback(static function (int $length) use ($bytes, &$position, &$calls): string {
+        ++$calls;
+        $chunk = substr($bytes, $position, $length);
+        $position += strlen($chunk);
+        return $chunk;
+    });
+    $reader = new NativeImageMetadataReader(strlen($bytes));
+    $value = $reader->read($stream);
+    Assert::assertInstanceOf(ImageMetadata::class, $value);
+    Assert::assertSame([16, 9], [$value->dimensions->width, $value->dimensions->height]);
+    Assert::assertEquals($reader->read($bytes), $value);
+    Assert::assertGreaterThanOrEqual(strlen($header), $position);
+    Assert::assertLessThanOrEqual(strlen($header) + 256, $position);
+    Assert::assertLessThanOrEqual(43, $calls);
+});

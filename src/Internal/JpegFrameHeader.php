@@ -9,6 +9,8 @@ use Componenta\Image\Metadata\Dimensions;
 /** Non-hierarchical JPEG frame header inspection (ITU-T T.81, B.2.2). @internal */
 final class JpegFrameHeader
 {
+    private const int READ_AHEAD = 256;
+
     /** @return array{Dimensions, int, int}|null */
     public static function read(#[\SensitiveParameter] string $bytes, int $limit = PHP_INT_MAX): ?array
     {
@@ -35,7 +37,7 @@ final class JpegFrameHeader
                 // Keep one marker-prefix byte and never scan a long fill run
                 // again. Small bounded read-ahead avoids one I/O call per FF.
                 $offset = $size - 1;
-                return $size + 256;
+                return self::nextExtent($size, $limit);
             }
 
             $marker = ord($bytes[$markerOffset]);
@@ -51,33 +53,53 @@ final class JpegFrameHeader
                 || in_array($marker, [0xc5, 0xc6, 0xc7, 0xcd, 0xce, 0xcf], true)) {
                 return null;
             }
+            $isFrame = in_array($marker, [0xc0, 0xc1, 0xc2, 0xc3, 0xc9, 0xca, 0xcb], true);
+            if ($limit - $afterMarker < 2) {
+                return null;
+            }
             if ($size - $afterMarker < 2) {
-                return $afterMarker + 2;
+                return $isFrame ? $afterMarker + 2 : self::nextExtent($size, $limit);
             }
 
             $length = self::uint16($bytes, $afterMarker);
-            if ($length < 2) {
+            if ($length < 2 || $length > $limit - $afterMarker) {
                 return null;
             }
-            if ($length > $size - $afterMarker) {
-                return $afterMarker + $length;
+            if ($isFrame) {
+                // SOF length is 8 + 3*Nf. Nf is an unsigned byte and
+                // progressive frames allow no more than four components.
+                // Reject impossible lengths before acquiring the segment.
+                $maximum = $marker === 0xc2 || $marker === 0xca ? 20 : 773;
+                if ($length < 11 || $length > $maximum || ($length - 8) % 3 !== 0) {
+                    return null;
+                }
             }
-            if (in_array($marker, [0xc0, 0xc1, 0xc2, 0xc3, 0xc9, 0xca, 0xcb], true)) {
+
+            $end = $afterMarker + $length;
+            if ($end > $size) {
+                // Coalesce short non-frame segments, but read a known SOF
+                // exactly. At most READ_AHEAD bytes are requested beyond
+                // the available prefix when the next segment is short.
+                return $isFrame ? $end : max($end, $size + min(self::READ_AHEAD, $limit - $size));
+            }
+            if ($isFrame) {
                 return self::frame($bytes, $afterMarker, $length, $marker);
             }
-            $offset = $afterMarker + $length;
+            $offset = $end;
         }
 
         // At a segment boundary the next marker may require a modest read-ahead.
-        return $offset === $size ? $size + 256 : null;
+        return $offset === $size ? self::nextExtent($size, $limit) : null;
+    }
+
+    private static function nextExtent(int $size, int $limit): ?int
+    {
+        return $size < $limit ? $size + min(self::READ_AHEAD, $limit - $size) : null;
     }
 
     /** @return array{Dimensions, int, int}|null */
     private static function frame(string $bytes, int $offset, int $length, int $marker): ?array
     {
-        if ($length < 11) {
-            return null;
-        }
         $depth = ord($bytes[$offset + 2]);
         $height = self::uint16($bytes, $offset + 3);
         $width = self::uint16($bytes, $offset + 5);
@@ -85,7 +107,6 @@ final class JpegFrameHeader
         $lossless = $marker === 0xc3 || $marker === 0xcb;
         if ($width === 0 || $height === 0 || $channels === 0
             || $length !== 8 + 3 * $channels
-            || (($marker === 0xc2 || $marker === 0xca) && $channels > 4)
             || !match (true) {
                 $marker === 0xc0 => $depth === 8,
                 $lossless => $depth >= 2 && $depth <= 16,

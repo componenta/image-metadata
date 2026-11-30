@@ -109,3 +109,21 @@ test('JPEG marker fill can cross inspection stages without being mistaken for se
     Assert::assertSame(4, $stream->tell());
     Assert::assertNull((new NativeImageMetadataReader(strlen($bytes) - 1))->read($bytes));
 });
+
+
+test('maximum legal frame component counts are accepted and exact budget boundaries are maintained', function (int $marker, int $count): void {
+    $components = '';
+    for ($i = 0; $i < $count; ++$i) {
+        $components .= chr($i) . "\x11\x00";
+    }
+    $bytes = "\xff\xd8" . jpegMetadataFrame($marker, components: $components);
+    $reader = new NativeImageMetadataReader(strlen($bytes));
+    $value = $reader->read($bytes);
+    Assert::assertInstanceOf(ImageMetadata::class, $value);
+    Assert::assertSame($count, $value->channels);
+    $stream = Utils::streamFor($bytes);
+    $stream->seek(3);
+    Assert::assertEquals($value, $reader->read($stream));
+    Assert::assertSame(3, $stream->tell());
+    Assert::assertNull((new NativeImageMetadataReader(strlen($bytes) - 1))->read($bytes));
+})->with([[0xc1, 255], [0xc2, 4], [0xca, 4]]);
