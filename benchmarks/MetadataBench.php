@@ -24,23 +24,28 @@ final class MetadataBench
         $this->reader = new NativeImageMetadataReader();
     }
 
-    /** @return iterable<string, array{bytes: string, mime: string}> */
+    /** @return iterable<string, array{format: string, mime: string}> */
     public function provideRasters(): iterable
     {
-        foreach (require __DIR__ . '/../tests/fixtures/raster-images.php' as $name => [$base64, $mime]) {
-            $bytes = base64_decode($base64, true);
+        foreach (require __DIR__ . '/../tests/fixtures/raster-images.php' as $name => [, $mime]) {
+            yield $name => ['format' => $name, 'mime' => $mime];
+        }
+        yield 'BMP' => ['format' => 'BMP', 'mime' => 'image/bmp'];
+    }
+
+    /** @param array{format: string, mime: string} $params */
+    public function setUp(array $params): void
+    {
+        if ($params['format'] === 'BMP') {
+            $this->bytes = require __DIR__ . '/../tests/fixtures/bmp.php';
+        } else {
+            $fixtures = require __DIR__ . '/../tests/fixtures/raster-images.php';
+            $bytes = base64_decode($fixtures[$params['format']][0], true);
             if ($bytes === false) {
                 throw new RuntimeException('Invalid benchmark fixture.');
             }
-            yield $name => ['bytes' => $bytes, 'mime' => $mime];
+            $this->bytes = $bytes;
         }
-        yield 'BMP' => ['bytes' => require __DIR__ . '/../tests/fixtures/bmp.php', 'mime' => 'image/bmp'];
-    }
-
-    /** @param array{bytes: string, mime: string} $params */
-    public function setUp(array $params): void
-    {
-        $this->bytes = $params['bytes'];
         $metadata = $this->reader->read($this->bytes);
         if ($metadata === null || $metadata->mimeType->value !== $params['mime']
             || $metadata->dimensions->width !== 16 || $metadata->dimensions->height !== 9) {
