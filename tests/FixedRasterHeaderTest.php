@@ -293,3 +293,54 @@ test('Windows BMP rejects a negative height with known bottom-up-only compressio
     Assert::assertSame(9, $partial?->dimensions->height);
     Assert::assertNull($partial?->bitsPerPixel);
 })->with([[8, 1], [4, 2], [0, 4], [0, 5]]);
+
+
+test('WebP treats RIFF and chunk extents as unsigned without requiring the payload', function (
+    int $riffLow,
+    int $riffHigh,
+    int $chunkLow,
+    int $chunkHigh,
+    bool $valid,
+): void {
+    // Pack halves rather than overflowing a native signed integer; the
+    // declared lengths are intentionally larger than the available header.
+    $bytes = 'RIFF' . pack('v2', $riffLow, $riffHigh) . 'WEBPVP8L'
+        . pack('v2', $chunkLow, $chunkHigh) . "\x2f" . pack('V', 15 | (8 << 14));
+    $reader = new NativeImageMetadataReader(25);
+    $value = $reader->read($bytes);
+    if ($valid) {
+        Assert::assertInstanceOf(ImageMetadata::class, $value);
+        Assert::assertSame([16, 9], [$value->dimensions->width, $value->dimensions->height]);
+    } else {
+        Assert::assertNull($value);
+    }
+    $stream = Utils::streamFor($bytes);
+    $stream->seek(4);
+    Assert::assertEquals($value, $reader->read($stream));
+    Assert::assertSame(4, $stream->tell());
+})->with([
+    'last even signed extent' => [0xfffe, 0x7fff, 0xfff2, 0x7fff, true],
+    'first unsigned high-bit extent' => [0, 0x8000, 0xfff4, 0x7fff, true],
+    'unsigned chunk' => [12, 0x8000, 0, 0x8000, true],
+    'odd unsigned chunk and padding' => [14, 0x8000, 1, 0x8000, true],
+    'odd unsigned chunk without space' => [12, 0x8000, 1, 0x8000, false],
+    'unsigned chunk exceeds envelope' => [12, 0x8000, 2, 0x8000, false],
+    'maximum RIFF extent' => [0xfff6, 0xffff, 0xffea, 0xffff, true],
+    'above maximum RIFF extent' => [0xfff8, 0xffff, 0xffea, 0xffff, false],
+    'odd RIFF extent' => [0xfff5, 0xffff, 5, 0, false],
+]);
+
+test('BMP does not interpret a high-bit unsigned pixel offset as negative', function (): void {
+    // Header data only: dimensions are known even when the pixel data is
+    // declared to be far beyond the bounded inspection prefix.
+    $bytes = 'BM' . pack('v2vvv2', 64, 0x8000, 0, 0, 0, 0x8000)
+        . pack('VVVvvV', 40, 16, 9, 1, 24, 0);
+    $reader = new NativeImageMetadataReader();
+    $value = $reader->read($bytes);
+    Assert::assertInstanceOf(ImageMetadata::class, $value);
+    Assert::assertSame([16, 9, 24], [$value->dimensions->width, $value->dimensions->height, $value->bitsPerPixel]);
+    $stream = Utils::streamFor($bytes);
+    $stream->seek(4);
+    Assert::assertEquals($value, $reader->read($stream));
+    Assert::assertSame(4, $stream->tell());
+});

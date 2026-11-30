@@ -29,8 +29,8 @@ final class FixedRasterHeaders
             return null;
         }
         $header = self::uint32($bytes, 14);
-        $pixelOffset = self::uint32($bytes, 10);
-        if ($header === null || $pixelOffset === null || $header < 12 || $pixelOffset < 14 || $pixelOffset - 14 < $header) {
+        $pixelOffset = self::uint32Magnitude($bytes, 10);
+        if ($header === null || $header < 12 || $pixelOffset < 14 || $pixelOffset - 14 < $header) {
             return null;
         }
         $windows = in_array($header, [40, 52, 56, 108, 124], true);
@@ -114,12 +114,13 @@ final class FixedRasterHeaders
         if (strlen($bytes) < 20) {
             return null;
         }
-        $riffSize = self::uint32($bytes, 4);
-        $chunkSize = self::uint32($bytes, 16);
-        if ($riffSize === null || $chunkSize === null || $riffSize < 12
-            || $riffSize > 0xfffffff6 || ($riffSize & 1) !== 0
-            || $chunkSize < 0 || $chunkSize > $riffSize - 12
-            || ($chunkSize & 1) > $riffSize - 12 - $chunkSize) {
+        $riffSize = self::uint32Magnitude($bytes, 4);
+        $chunkSize = self::uint32Magnitude($bytes, 16);
+        // Test the low byte directly; bitwise operators on a promoted float
+        // would convert it back to a potentially overflowing signed integer.
+        if ($riffSize < 12 || $riffSize > 0xfffffff6 || (ord($bytes[4]) & 1) !== 0
+            || $chunkSize > $riffSize - 12
+            || (ord($bytes[16]) & 1) > $riffSize - 12 - $chunkSize) {
             return null;
         }
 
@@ -167,6 +168,16 @@ final class FixedRasterHeaders
     private static function uint24(string $bytes, int $offset): int
     {
         return ord($bytes[$offset]) | (ord($bytes[$offset + 1]) << 8) | (ord($bytes[$offset + 2]) << 16);
+    }
+
+    /**
+     * Exact unsigned container extent, including on 32-bit PHP. The sum
+     * is at most 2^32-1, below the exact integer range of binary64. These
+     * values are only compared or subtracted, never exposed as dimensions.
+     */
+    private static function uint32Magnitude(string $bytes, int $offset): int|float
+    {
+        return self::uint24($bytes, $offset) + ord($bytes[$offset + 3]) * 16777216;
     }
 
     private static function uint32(string $bytes, int $offset): ?int
