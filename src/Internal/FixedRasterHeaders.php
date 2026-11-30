@@ -88,6 +88,13 @@ final class FixedRasterHeaders
             // claim a bit count when that field is outside the budget, when
             // the compression is unknown, or when it contradicts the depth.
             $compression = strlen($bytes) >= 34 ? self::uint32($bytes, 30) : null;
+            // In the 40-byte Windows layout, color masks follow the DIB
+            // rather than being included in it. The declared pixel offset
+            // must leave room for all mandatory masks (RGB or RGBA).
+            if ($header === 40 && (($compression === 3 && $pixelOffset < 66)
+                || ($compression === 6 && $pixelOffset < 70))) {
+                return null;
+            }
             if ($topDown && in_array($compression, [1, 2, 4, 5], true)) {
                 // Windows RLE and embedded JPEG/PNG require bottom-up DIBs.
                 return null;
@@ -118,9 +125,11 @@ final class FixedRasterHeaders
         $chunkSize = self::uint32Magnitude($bytes, 16);
         // Test the low byte directly; bitwise operators on a promoted float
         // would convert it back to a potentially overflowing signed integer.
+        $remaining = $riffSize - 12 - $chunkSize - (ord($bytes[16]) & 1);
+        // Any following RIFF chunk needs at least its eight-byte header.
+        // A declared remainder of two, four or six bytes is impossible.
         if ($riffSize < 12 || $riffSize > 0xfffffff6 || (ord($bytes[4]) & 1) !== 0
-            || $chunkSize > $riffSize - 12
-            || (ord($bytes[16]) & 1) > $riffSize - 12 - $chunkSize) {
+            || $remaining < 0 || ($remaining > 0 && $remaining < 8)) {
             return null;
         }
 

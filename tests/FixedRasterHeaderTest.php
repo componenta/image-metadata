@@ -213,7 +213,12 @@ test('BMP core bit count is not interpreted as a Windows info-header depth', fun
 
 
 test('BMP bit count is reported only when supported by the compression field', function (int $header, int $depth, int $compression, ?int $expected): void {
-    $bytes = 'BM' . pack('VvvV', 100, 0, 0, 14 + $header)
+    $maskBytes = $header === 40 ? match ($compression) {
+        3 => 12,
+        6 => 16,
+        default => 0,
+    } : 0;
+    $bytes = 'BM' . pack('VvvV', 100, 0, 0, 14 + $header + $maskBytes)
         . pack('VVVvvV', $header, 16, 9, 1, $depth, $compression);
     Assert::assertSame(34, strlen($bytes));
     $reader = new NativeImageMetadataReader();
@@ -344,3 +349,56 @@ test('BMP does not interpret a high-bit unsigned pixel offset as negative', func
     Assert::assertEquals($value, $reader->read($stream));
     Assert::assertSame(4, $stream->tell());
 });
+
+
+test('Windows BMP rejects offsets overlapping mandatory external color masks without reading them', function (int $compression, int $depth, int $minimum): void {
+    $make = static fn (int $offset): string => 'BM' . pack('VvvV', 100, 0, 0, $offset)
+        . pack('VVVvvV', 40, 16, 9, 1, $depth, $compression);
+    foreach ([$minimum - 1, $minimum, $minimum + 1] as $offset) {
+        $bytes = $make($offset);
+        $reader = new NativeImageMetadataReader(34);
+        $value = $reader->read($bytes);
+        if ($offset < $minimum) {
+            Assert::assertNull($value);
+        } else {
+            Assert::assertInstanceOf(ImageMetadata::class, $value);
+            Assert::assertSame($depth, $value->bitsPerPixel);
+        }
+        $stream = Utils::streamFor($bytes);
+        $stream->seek(3);
+        Assert::assertEquals($value, $reader->read($stream));
+        Assert::assertSame(3, $stream->tell());
+        $path = tempnam(sys_get_temp_dir(), 'bmp-masks-');
+        Assert::assertIsString($path);
+        try {
+            Assert::assertSame(34, file_put_contents($path, $bytes));
+            Assert::assertEquals($value, $reader->readFile($path));
+        } finally {
+            unlink($path);
+        }
+        $partial = (new NativeImageMetadataReader(33))->read($bytes);
+        Assert::assertInstanceOf(ImageMetadata::class, $partial);
+        Assert::assertNull($partial->bitsPerPixel);
+    }
+})->with([[3, 16, 66], [3, 32, 66], [6, 32, 70]]);
+
+test('WebP rejects a declared remainder too short for another RIFF chunk', function (int $payloadSize, int $remainder, bool $valid): void {
+    $payload = "\x2f" . pack('V', 15 | (8 << 14));
+    $size = 12 + $payloadSize + ($payloadSize & 1) + $remainder;
+    $bytes = webpHeaderFixture('VP8L', $payload, $payloadSize, $size);
+    $reader = new NativeImageMetadataReader(25);
+    $value = $reader->read($bytes);
+    if ($valid) {
+        Assert::assertInstanceOf(ImageMetadata::class, $value);
+        Assert::assertSame([16, 9], [$value->dimensions->width, $value->dimensions->height]);
+    } else {
+        Assert::assertNull($value);
+    }
+    $stream = Utils::streamFor($bytes . 'unrelated bytes');
+    $stream->seek(4);
+    Assert::assertEquals($value, $reader->read($stream));
+    Assert::assertSame(4, $stream->tell());
+})->with([
+    [5, 0, true], [5, 2, false], [5, 4, false], [5, 6, false], [5, 8, true],
+    [6, 0, true], [6, 2, false], [6, 4, false], [6, 6, false], [6, 8, true],
+]);
