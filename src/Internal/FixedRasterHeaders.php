@@ -175,9 +175,9 @@ final class FixedRasterHeaders
      * is at most 2^32-1, below the exact integer range of binary64. These
      * values are only compared or subtracted, never exposed as dimensions.
      */
-    private static function uint32Magnitude(string $bytes, int $offset): int|float
+    private static function uint32Magnitude(string $bytes, int $offset): float
     {
-        return self::uint24($bytes, $offset) + ord($bytes[$offset + 3]) * 16777216;
+        return self::uint24($bytes, $offset) + ord($bytes[$offset + 3]) * 16777216.0;
     }
 
     private static function uint32(string $bytes, int $offset): ?int
