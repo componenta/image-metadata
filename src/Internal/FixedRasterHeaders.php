@@ -33,6 +33,7 @@ final class FixedRasterHeaders
         if ($header === null || $pixelOffset === null || $header < 12 || $pixelOffset < 14 || $pixelOffset - 14 < $header) {
             return null;
         }
+        $windows = in_array($header, [40, 52, 56, 108, 124], true);
         if ($header === 12) {
             $width = ord($bytes[18]) | (ord($bytes[19]) << 8);
             $height = ord($bytes[20]) | (ord($bytes[21]) << 8);
@@ -53,7 +54,7 @@ final class FixedRasterHeaders
             if ($width === null || $height === null) {
                 return null;
             }
-            if (in_array($header, [40, 52, 56, 108, 124], true)) {
+            if ($windows) {
                 // Signed Windows LONG dimensions; only height may be negative.
                 // Avoid native abs(INT32_MIN) and retain exact magnitudes on
                 // platforms where the resulting positive integer fits.
@@ -78,6 +79,22 @@ final class FixedRasterHeaders
         // The 12-byte core layout does not define 16- or 32-bit pixels.
         // 2-bit core bitmaps are defined by Windows CE.
         $depths = $header === 12 ? [1, 2, 4, 8, 24] : [1, 2, 4, 8, 16, 24, 32];
+
+        if ($header >= 20) {
+            // The declared layout includes a compression field. Do not
+            // claim a bit count when that field is outside the budget, when
+            // the compression is unknown, or when it contradicts the depth.
+            $compression = strlen($bytes) >= 34 ? self::uint32($bytes, 30) : null;
+            $depths = match ($compression) {
+                0 => $depths,
+                1 => [8], // RLE8
+                2 => [4], // RLE4
+                3 => $windows ? [16, 32] : [1], // BITFIELDS or OS/2 Huffman 1D
+                4 => $windows ? [] : [24], // embedded JPEG or OS/2 RLE24
+                6 => $windows ? [16, 32] : [], // ALPHABITFIELDS (Windows CE)
+                default => [], // embedded PNG and unsupported compression
+            };
+        }
 
         return [new Dimensions($width, $height), in_array($depth, $depths, true) ? $depth : null];
     }

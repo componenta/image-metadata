@@ -73,7 +73,8 @@ test('BMP dimension and depth interpretation is exact for Windows and OS/2', fun
     $reader = new NativeImageMetadataReader();
     $bmp = static fn (int $header, int $width, int $height, int $depth): string => 'BM'
         . pack('VvvV', 14 + $header, 0, 0, 14 + $header)
-        . pack('VVVvv', $header, $width, $height, 1, $depth);
+        . pack('VVVvv', $header, $width, $height, 1, $depth)
+        . ($header >= 20 ? pack('V', 0) : '');
     Assert::assertNull($reader->read($bmp(40, -1, 9, 24)));
     Assert::assertNull($reader->read($bmp(15, 16, 9, 24)));
     Assert::assertNull($reader->read($bmp(40, 16, 0, 24)));
@@ -152,7 +153,7 @@ test('fixed formats stop reading after the probe rather than touching unrelated 
     }
 })->with([
     ["GIF89a" . pack('vvCCC', 16, 9, 0, 0, 0), 'image/gif', 16, 9],
-    ['BM' . pack('VvvV', 54, 0, 0, 54) . pack('VVVvv', 40, 16, 9, 1, 24), 'image/bmp', 16, 9],
+    ['BM' . pack('VvvV', 26, 0, 0, 26) . pack('Vvvvv', 12, 16, 9, 1, 24), 'image/bmp', 16, 9],
     [webpHeaderFixture('VP8L', "\x2f" . pack('V', 15 | (8 << 14)), 100), 'image/webp', 16, 9],
 ]);
 
@@ -209,3 +210,69 @@ test('BMP core bit count is not interpreted as a Windows info-header depth', fun
     Assert::assertInstanceOf(ImageMetadata::class, $value);
     Assert::assertSame([16, 9, $expected], [$value->dimensions->width, $value->dimensions->height, $value->bitsPerPixel]);
 })->with([[1, 1], [2, 2], [4, 4], [8, 8], [16, null], [24, 24], [32, null]]);
+
+
+test('BMP bit count is reported only when supported by the compression field', function (int $header, int $depth, int $compression, ?int $expected): void {
+    $bytes = 'BM' . pack('VvvV', 100, 0, 0, 14 + $header)
+        . pack('VVVvvV', $header, 16, 9, 1, $depth, $compression);
+    Assert::assertSame(34, strlen($bytes));
+    $reader = new NativeImageMetadataReader();
+    $value = $reader->read($bytes);
+    Assert::assertInstanceOf(ImageMetadata::class, $value);
+    Assert::assertSame([16, 9, $expected], [$value->dimensions->width, $value->dimensions->height, $value->bitsPerPixel]);
+    $stream = Utils::streamFor($bytes . str_repeat('x', 64));
+    $stream->seek(6);
+    Assert::assertEquals($value, $reader->read($stream));
+    Assert::assertSame(6, $stream->tell());
+    $path = tempnam(sys_get_temp_dir(), 'bmp-bitcount-');
+    Assert::assertIsString($path);
+    try {
+        Assert::assertSame(strlen($bytes), file_put_contents($path, $bytes));
+        Assert::assertEquals($value, $reader->readFile($path));
+    } finally {
+        unlink($path);
+    }
+    // A header budget may contain the dimensions but not the complete
+    // compression field. This must not invent a bit count.
+    $partial = (new NativeImageMetadataReader(33))->read($bytes);
+    Assert::assertInstanceOf(ImageMetadata::class, $partial);
+    Assert::assertEquals($value->dimensions, $partial->dimensions);
+    Assert::assertNull($partial->bitsPerPixel);
+})->with([
+    'uncompressed' => [40, 24, 0, 24],
+    'RLE8' => [40, 8, 1, 8],
+    'contradictory RLE8' => [40, 4, 1, null],
+    'RLE4' => [40, 4, 2, 4],
+    'contradictory RLE4' => [40, 8, 2, null],
+    'bitfields' => [40, 16, 3, 16],
+    'invalid bitfields' => [40, 24, 3, null],
+    'embedded JPEG' => [40, 24, 4, null],
+    'embedded PNG' => [40, 24, 5, null],
+    'alpha bitfields' => [56, 32, 6, 32],
+    'unknown compression' => [40, 24, 0x12345678, null],
+    'OS/2 Huffman' => [64, 1, 3, 1],
+    'OS/2 RLE24' => [64, 24, 4, 24],
+]);
+
+test('BMP completes the compression field without reading the pixel payload', function (): void {
+    $bytes = 'BM' . pack('VvvV', 100, 0, 0, 54) . pack('VVVvvV', 40, 16, 9, 1, 24, 0);
+    $stream = $this->createMock(\Psr\Http\Message\StreamInterface::class);
+    $stream->method('isReadable')->willReturn(true);
+    $stream->method('isSeekable')->willReturn(true);
+    $stream->expects($this->once())->method('tell')->willReturn(6);
+    $stream->expects($this->once())->method('rewind');
+    $stream->expects($this->once())->method('seek')->with(6);
+    $stream->method('eof')->willReturn(false);
+    $position = 0;
+    $requests = [];
+    $stream->expects($this->exactly(2))->method('read')->willReturnCallback(static function (int $length) use ($bytes, &$position, &$requests): string {
+        $requests[] = $length;
+        $chunk = substr($bytes, $position, $length);
+        $position += strlen($chunk);
+        return $chunk;
+    });
+    $value = (new NativeImageMetadataReader())->read($stream);
+    Assert::assertInstanceOf(ImageMetadata::class, $value);
+    Assert::assertSame(24, $value->bitsPerPixel);
+    Assert::assertSame([33, 1], $requests);
+});

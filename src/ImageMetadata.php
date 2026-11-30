@@ -17,7 +17,7 @@ final readonly class ImageMetadata
         public ?int $bitDepth = null,
         /** Encoded color/alpha component count, when known; not palette indices. */
         public ?int $channels = null,
-        /** Encoded bits per pixel when unambiguously known (currently BMP). */
+        /** Nominal raster bits per pixel when unambiguously known (currently BMP; not compressed byte occupancy). */
         public ?int $bitsPerPixel = null,
     ) {
         if (!$mimeType->isImage() || !$mimeType->parameters->isEmpty()) {

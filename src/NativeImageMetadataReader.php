@@ -86,6 +86,13 @@ final readonly class NativeImageMetadataReader implements ImageMetadataReaderInt
 
                 return is_int($result) ? min($result, $this->maxHeaderBytes) : false;
             }
+            if ($format === Image::Bmp && strlen($prefix) < 34 && $this->maxHeaderBytes >= 34) {
+                $header = unpack('Vheader', $prefix, 14)['header'] ?? null;
+                if (is_int($header) && $header >= 20 && FixedRasterHeaders::bmp($prefix) !== null) {
+                    // One additional byte completes the compression field.
+                    return 34;
+                }
+            }
             if ($format === Image::Avif) {
                 return true;
             }
