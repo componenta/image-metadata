@@ -23,7 +23,7 @@ final class JpegFrameHeader
      * more bytes, an array is terminal metadata, null is a terminal rejection.
      * The caller bounds every request by its inspection budget.
      *
-     * @return array{Dimensions, int, int}|positive-int|null
+     * @return array{Dimensions, int, int}|int|null
      */
     public static function probe(#[\SensitiveParameter] string $bytes, int &$offset, int $limit = PHP_INT_MAX): array|int|null
     {
