@@ -329,3 +329,46 @@ test('unavailable native backend is distinct from unsupported input', function (
     Assert::assertSame('', $stderr);
     Assert::assertSame("Native failure distinguished from unavailable metadata.\n", $stdout);
 });
+
+test('large PNG strings preserve header validation and exact inspection-budget boundaries', function (): void {
+    $header = pngHeader(2048, 1536, 16, 6);
+    // Content following IHDR is irrelevant to this header-only contract.
+    $tail = str_repeat('payload', 160000);
+    $damaged = substr_replace($header, chr(ord($header[32]) ^ 1), 32, 1);
+    $unsupported = substr_replace($header, 'IDAT', 12, 4);
+
+    foreach ([32, 33, 64, 4096, 1048576] as $budget) {
+        $reader = new NativeImageMetadataReader($budget);
+        $metadata = $reader->read($header . $tail);
+        if ($budget === 32) {
+            Assert::assertNull($metadata);
+        } else {
+            Assert::assertInstanceOf(ImageMetadata::class, $metadata);
+            Assert::assertSame('image/png', $metadata->mimeType->value);
+            Assert::assertSame([2048, 1536, 16, 4], [
+                $metadata->dimensions->width, $metadata->dimensions->height,
+                $metadata->bitDepth, $metadata->channels,
+            ]);
+        }
+        Assert::assertEquals($reader->read($header), $metadata);
+        Assert::assertNull($reader->read($damaged . $tail));
+        Assert::assertNull($reader->read($unsupported . $tail));
+    }
+});
+
+test('large non-PNG strings retain the complete bounded prefix for late metadata', function (): void {
+    $fixtures = require __DIR__ . '/fixtures/raster-images.php';
+    $jpeg = base64_decode($fixtures['JPEG'][0], true);
+    Assert::assertIsString($jpeg);
+    $segment = "\xff\xef" . pack('n', 65535) . str_repeat('x', 65533);
+    $source = substr($jpeg, 0, 2) . str_repeat($segment, 17) . substr($jpeg, 2);
+    Assert::assertNull((new NativeImageMetadataReader())->read($source));
+
+    $reader = new NativeImageMetadataReader(2 * 1048576);
+    $large = $source . str_repeat('x', 1048576);
+    $metadata = $reader->read($large);
+    Assert::assertInstanceOf(ImageMetadata::class, $metadata);
+    Assert::assertSame('image/jpeg', $metadata->mimeType->value);
+    Assert::assertSame([16, 9], [$metadata->dimensions->width, $metadata->dimensions->height]);
+    Assert::assertEquals($reader->read($source), $metadata);
+});

@@ -15,6 +15,8 @@ use Psr\Http\Message\StreamInterface;
 
 final readonly class NativeImageMetadataReader implements ImageMetadataReaderInterface, FileImageMetadataReaderInterface
 {
+    private const int PNG_HEADER_BYTES = 33;
+
     /** @throws InvalidArgumentException When the inspection budget is not positive. */
     public function __construct(private int $maxHeaderBytes = 1048576)
     {
@@ -26,11 +28,25 @@ final readonly class NativeImageMetadataReader implements ImageMetadataReaderInt
     #[\Override]
     public function read(#[\SensitiveParameter] string|StreamInterface $content): ?ImageMetadata
     {
-        $prefix = $content instanceof StreamInterface
-            ? StreamReader::readPrefix($content, $this->maxHeaderBytes, StreamReadMode::PreservePosition)
-            : substr($content, 0, $this->maxHeaderBytes);
+        if ($content instanceof StreamInterface) {
+            return $this->inspect(
+                StreamReader::readPrefix($content, $this->maxHeaderBytes, StreamReadMode::PreservePosition),
+            );
+        }
 
-        return $this->inspect($prefix);
+        // The PNG path validates exactly the signature and the complete IHDR
+        // chunk. When a large string would otherwise require copying the full
+        // inspection budget, use only that fixed-size header. Other formats
+        // still use the entire bounded prefix and the same native parser.
+        if ($this->maxHeaderBytes > self::PNG_HEADER_BYTES
+            && strlen($content) > $this->maxHeaderBytes) {
+            $header = substr($content, 0, self::PNG_HEADER_BYTES);
+            if (ImageSignature::detect($header) === Image::Png) {
+                return self::inspectPng($header);
+            }
+        }
+
+        return $this->inspect(substr($content, 0, $this->maxHeaderBytes));
     }
 
     #[\Override]
@@ -96,7 +112,7 @@ final readonly class NativeImageMetadataReader implements ImageMetadataReaderInt
     /** Parse the fixed-size PNG IHDR; do not read or decompress image data. */
     private static function inspectPng(#[\SensitiveParameter] string $bytes): ?ImageMetadata
     {
-        if (strlen($bytes) < 33 || substr($bytes, 8, 8) !== "\x00\x00\x00\x0dIHDR") {
+        if (strlen($bytes) < self::PNG_HEADER_BYTES || substr($bytes, 8, 8) !== "\x00\x00\x00\x0dIHDR") {
             return null;
         }
         $width = unpack('Nwidth', $bytes, 16)['width'] ?? null;
