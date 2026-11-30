@@ -276,3 +276,20 @@ test('BMP completes the compression field without reading the pixel payload', fu
     Assert::assertSame(24, $value->bitsPerPixel);
     Assert::assertSame([33, 1], $requests);
 });
+
+
+test('Windows BMP rejects a negative height with known bottom-up-only compression', function (int $depth, int $compression): void {
+    $bytes = 'BM' . pack('VvvV', 100, 0, 0, 54)
+        . pack('VVVvvV', 40, 16, -9, 1, $depth, $compression);
+    $reader = new NativeImageMetadataReader();
+    $stream = Utils::streamFor($bytes);
+    $stream->seek(4);
+    Assert::assertNull($reader->read($bytes));
+    Assert::assertNull($reader->read($stream));
+    Assert::assertSame(4, $stream->tell());
+    // If the budget excludes the compression field, the dimensions alone
+    // are available, but a bit count cannot be asserted.
+    $partial = (new NativeImageMetadataReader(33))->read($bytes);
+    Assert::assertSame(9, $partial?->dimensions->height);
+    Assert::assertNull($partial?->bitsPerPixel);
+})->with([[8, 1], [4, 2], [0, 4], [0, 5]]);

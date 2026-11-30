@@ -34,6 +34,7 @@ final class FixedRasterHeaders
             return null;
         }
         $windows = in_array($header, [40, 52, 56, 108, 124], true);
+        $topDown = false;
         if ($header === 12) {
             $width = ord($bytes[18]) | (ord($bytes[19]) << 8);
             $height = ord($bytes[20]) | (ord($bytes[21]) << 8);
@@ -62,8 +63,10 @@ final class FixedRasterHeaders
                     return null;
                 }
                 if ($height > 0x7fffffff) {
+                    $topDown = true;
                     $height = (int) (0x100000000 - $height);
                 } elseif ($height < 0) {
+                    $topDown = true;
                     if ($height === PHP_INT_MIN) {
                         return null;
                     }
@@ -85,6 +88,10 @@ final class FixedRasterHeaders
             // claim a bit count when that field is outside the budget, when
             // the compression is unknown, or when it contradicts the depth.
             $compression = strlen($bytes) >= 34 ? self::uint32($bytes, 30) : null;
+            if ($topDown && in_array($compression, [1, 2, 4, 5], true)) {
+                // Windows RLE and embedded JPEG/PNG require bottom-up DIBs.
+                return null;
+            }
             $depths = match ($compression) {
                 0 => $depths,
                 1 => [8], // RLE8
