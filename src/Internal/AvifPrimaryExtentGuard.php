@@ -1,0 +1,146 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Componenta\Image\Metadata\Internal;
+
+/**
+ * Reject contradictory primary-item associations that libavifinfo may resolve
+ * by order of appearance. This is not a second image metadata decoder.
+ *
+ * @internal
+ */
+final class AvifPrimaryExtentGuard
+{
+    public static function hasConflict(#[\SensitiveParameter] string $bytes): bool
+    {
+        $ftyp = AvifFileType::size($bytes);
+        if ($ftyp === null) {
+            return false;
+        }
+        foreach (BmffBox::walk($bytes, $ftyp, PHP_INT_MAX, true) as $box) {
+            if ($box->type === 'meta' && min(strlen($bytes), $box->end) - $box->payload >= 4
+                && $bytes[$box->payload] === "\0") {
+                return self::inspectMeta($bytes, $box->payload + 4, $box->end);
+            }
+        }
+
+        return false;
+    }
+
+    private static function inspectMeta(string $bytes, int $start, int $end): bool
+    {
+        $primary = null;
+        foreach (BmffBox::walk($bytes, $start, $end) as $box) {
+            if ($box->type !== 'pitm' || min(strlen($bytes), $box->end) - $box->payload < 4) {
+                continue;
+            }
+            $version = ord($bytes[$box->payload]);
+            $width = match ($version) {
+                0 => 2,
+                1 => 4,
+                default => 0,
+            };
+            if ($width === 0 || min(strlen($bytes), $box->end) - $box->payload < 4 + $width) {
+                continue;
+            }
+            // Compare unsigned IDs as bytes, including on 32-bit PHP.
+            $id = str_pad(substr($bytes, $box->payload + 4, $width), 4, "\0", STR_PAD_LEFT);
+            if ($primary !== null && $primary !== $id) {
+                return true;
+            }
+            $primary = $id;
+        }
+        if ($primary === null) {
+            return false;
+        }
+
+        $hits = 0;
+        foreach (BmffBox::walk($bytes, $start, $end) as $box) {
+            if ($box->type !== 'iprp') {
+                continue;
+            }
+            $indexes = [];
+            $containerSeen = false;
+            foreach (BmffBox::walk($bytes, $box->payload, $box->end) as $child) {
+                if ($child->type !== 'ipco') {
+                    continue;
+                }
+                // The property index is relative to the single ipco in iprp.
+                if ($containerSeen) {
+                    return true;
+                }
+                $containerSeen = true;
+                $index = 1;
+                foreach (BmffBox::walk($bytes, $child->payload, $child->end) as $property) {
+                    if ($property->type === 'ispe') {
+                        $indexes[$index] = true;
+                    }
+                    // ipma can represent at most a 15-bit property index.
+                    if (++$index > 0x7fff) {
+                        break;
+                    }
+                }
+            }
+            if ($indexes === []) {
+                continue;
+            }
+            foreach (BmffBox::walk($bytes, $box->payload, $box->end) as $child) {
+                if ($child->type === 'ipma') {
+                    $hits += self::associationCount($bytes, $child, $primary, $indexes);
+                    if ($hits > 1) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /** @param array<int, true> $indexes */
+    private static function associationCount(string $bytes, BmffBox $box, string $primary, array $indexes): int
+    {
+        $start = $box->payload;
+        $end = min(strlen($bytes), $box->end);
+        if ($end - $start < 8) {
+            return 0;
+        }
+        $version = ord($bytes[$start]);
+        if ($version > 1) {
+            return 0;
+        }
+        $idWidth = $version === 0 ? 2 : 4;
+        $wide = (ord($bytes[$start + 3]) & 1) !== 0;
+        $propertyWidth = $wide ? 2 : 1;
+        $entries = unpack('Ncount', $bytes, $start + 4)['count'] ?? 0;
+        $position = $start + 8;
+        $hits = 0;
+        // Every entry must consume at least the ID and count fields. A corrupt
+        // declared count cannot induce work beyond the available bytes.
+        for ($entry = 0; $entry < $entries && $end - $position >= $idWidth + 1; ++$entry) {
+            $id = str_pad(substr($bytes, $position, $idWidth), 4, "\0", STR_PAD_LEFT);
+            $count = ord($bytes[$position + $idWidth]);
+            $position += $idWidth + 1;
+            $length = $count * $propertyWidth;
+            if ($id === $primary) {
+                $availableCount = min($count, intdiv($end - $position, $propertyWidth));
+                for ($i = 0; $i < $availableCount; ++$i) {
+                    $offset = $position + $i * $propertyWidth;
+                    $index = $wide
+                        ? ((ord($bytes[$offset]) & 0x7f) << 8) | ord($bytes[$offset + 1])
+                        : ord($bytes[$offset]) & 0x7f;
+                    if (isset($indexes[$index]) && ++$hits > 1) {
+                        return $hits;
+                    }
+                }
+            }
+            if ($length > $end - $position) {
+                break;
+            }
+            $position += $length;
+        }
+
+        return $hits;
+    }
+}

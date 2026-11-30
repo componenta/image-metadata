@@ -10,6 +10,7 @@ use Componenta\Image\Metadata\Exception\ImageMetadataException;
 use Componenta\Image\Metadata\Internal\FixedRasterHeaders;
 use Componenta\Image\Metadata\Internal\AvifFileType;
 use Componenta\Image\Metadata\Internal\AvifMetadataPrefix;
+use Componenta\Image\Metadata\Internal\AvifPrimaryExtentGuard;
 use Componenta\Image\Metadata\Internal\JpegFrameHeader;
 use Componenta\Stdlib\FileReader;
 use Componenta\Stdlib\StreamReader;
@@ -161,7 +162,7 @@ final readonly class NativeImageMetadataReader implements ImageMetadataReaderInt
         }
 
         if ($diagnostic || $info === false || $info[0] < 1 || $info[1] < 1
-            || $info['mime'] !== $format->value) {
+            || $info['mime'] !== $format->value || AvifPrimaryExtentGuard::hasConflict($bytes)) {
             return null;
         }
 

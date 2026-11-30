@@ -44,41 +44,33 @@ final class AvifMetadataPrefix
                 return $offset + 8;
             }
 
-            $size = unpack('Nsize', $prefix, $offset)['size'] ?? null;
-            $header = 8;
-            if ($size === 1) {
-                $header = 16;
-                if ($limit - $offset < $header) {
+            if (substr($prefix, $offset, 4) === "\0\0\0\x01") {
+                if ($limit - $offset < 16) {
                     return true;
                 }
-                if ($available - $offset < $header) {
-                    return $offset + $header;
+                if ($available - $offset < 16) {
+                    return $offset + 16;
                 }
-                if (substr($prefix, $offset + 8, 4) !== "\0\0\0\0") {
-                    return true;
-                }
-                $size = unpack('Nsize', $prefix, $offset + 12)['size'] ?? null;
-            }
-            // Zero-sized boxes extend to EOF; malformed or oversized boxes
-            // are left to the native parser on the same bounded prefix.
-            if (!is_int($size) || $size < $header || $size > $limit - $offset) {
-                return true;
             }
 
-            $end = $offset + $size;
-            if ($end > $available) {
-                return $end;
+            // Zero-sized boxes extend to EOF; malformed or oversized boxes
+            // are left to the native parser on the same bounded prefix.
+            $box = BmffBox::read($prefix, $offset, $limit);
+            if ($box === null) {
+                return true;
+            }
+            if ($box->end > $available) {
+                return $box->end;
             }
 
             // libavifinfo skips unsupported meta versions and ends its
-            // top-level scan at the first supported meta. It never needs
-            // the following mdat or moov to describe the primary item.
-            if (substr($prefix, $offset + 4, 4) === 'meta'
-                && $size >= $header + 4 && $prefix[$offset + $header] === "\0") {
+            // top-level scan at the first supported meta.
+            if ($box->type === 'meta' && $box->end - $box->payload >= 4
+                && $prefix[$box->payload] === "\0") {
                 return false;
             }
 
-            $offset = $end;
+            $offset = $box->end;
             ++$skippedBoxes;
         }
 

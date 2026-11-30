@@ -190,3 +190,79 @@ test('AVIF dimensions can be read from the complete metadata prefix of independe
     Assert::assertEquals($value, $reader->read($stream));
     Assert::assertSame(3, $stream->tell());
 })->with(require __DIR__ . '/fixtures/avif-metadata.php');
+
+
+test('AVIF rejects multiple spatial extent associations for the primary item, regardless of order or essential bit', function (array $properties): void {
+    $fixture = require __DIR__ . '/fixtures/avif-metadata.php';
+    $bytes = base64_decode($fixture['independent two-tile grid'][0], true);
+    Assert::assertIsString($bytes);
+    $association = strpos($bytes, 'ipma');
+    Assert::assertIsInt($association);
+    Assert::assertSame("\x01\x02\x03", substr($bytes, $association + 15, 3));
+    $bytes = substr_replace($bytes, pack('C*', ...$properties), $association + 15, 3);
+    $reader = new NativeImageMetadataReader();
+    $stream = Utils::streamFor($bytes);
+    $stream->seek(4);
+    Assert::assertNull($reader->read($bytes));
+    Assert::assertNull($reader->read($stream));
+    Assert::assertSame(4, $stream->tell());
+    $path = tempnam(sys_get_temp_dir(), 'avif-conflict-');
+    Assert::assertIsString($path);
+    try {
+        Assert::assertSame(strlen($bytes), file_put_contents($path, $bytes));
+        Assert::assertNull($reader->readFile($path));
+    } finally {
+        unlink($path);
+    }
+})->with([[1, 2, 4], [4, 2, 1], [0x81, 2, 0x84], [1, 2, 1]]);
+
+test('AVIF primary spatial extents guard supports 32-bit item IDs and 15-bit property indexes', function (bool $conflict): void {
+    $fixture = require __DIR__ . '/fixtures/avif-metadata.php';
+    $bytes = base64_decode($fixture['independent two-tile grid'][0], true);
+    Assert::assertIsString($bytes);
+    $meta = strpos($bytes, 'meta') - 4;
+    $pitm = strpos($bytes, 'pitm') - 4;
+    $iprp = strpos($bytes, 'iprp') - 4;
+    $ipma = strpos($bytes, 'ipma') - 4;
+    $oldLength = unpack('Nsize', $bytes, $ipma)['size'];
+    $entries = pack('NCnnn', 1, 3, 0x8001, 2, $conflict ? 0x8004 : 3)
+        . pack('NCnnnn', 2, 4, 4, 2, 0x8005, 3)
+        . pack('NCnnnn', 3, 4, 4, 2, 0x8005, 3);
+    $association = 'ipma' . "\x01\0\0\x01" . pack('N', 3) . $entries;
+    $replacement = pack('N', strlen($association) + 4) . $association;
+    $delta = strlen($replacement) - $oldLength;
+    $bytes = substr_replace($bytes, $replacement, $ipma, $oldLength);
+    $bytes = substr_replace($bytes, pack('N', unpack('Nsize', $bytes, $iprp)['size'] + $delta), $iprp, 4);
+    $bytes = substr_replace($bytes, pack('N', 16) . "pitm\x01\0\0\0" . pack('N', 1), $pitm, 14);
+    $bytes = substr_replace($bytes, pack('N', unpack('Nsize', $bytes, $meta)['size'] + $delta + 2), $meta, 4);
+
+    $value = (new NativeImageMetadataReader())->read($bytes);
+    if ($conflict) {
+        Assert::assertNull($value);
+    } else {
+        Assert::assertInstanceOf(ImageMetadata::class, $value);
+        Assert::assertSame([128, 64], [$value->dimensions->width, $value->dimensions->height]);
+    }
+})->with([false, true]);
+
+test('AVIF rejects a contradictory primary association in a later ipma even if the native parser stops earlier', function (): void {
+    $fixture = require __DIR__ . '/fixtures/avif-metadata.php';
+    $bytes = base64_decode($fixture['independent two-tile grid'][0], true);
+    Assert::assertIsString($bytes);
+    $meta = strpos($bytes, 'meta') - 4;
+    $iprp = strpos($bytes, 'iprp') - 4;
+    $ipma = strpos($bytes, 'ipma') - 4;
+    $end = $ipma + unpack('Nsize', $bytes, $ipma)['size'];
+    $extra = 'ipma' . "\0\0\0\0" . pack('NnCC', 1, 1, 1, 4);
+    $extra = pack('N', strlen($extra) + 4) . $extra;
+    $bytes = substr_replace($bytes, $extra, $end, 0);
+    $bytes = substr_replace($bytes, pack('N', unpack('Nsize', $bytes, $iprp)['size'] + strlen($extra)), $iprp, 4);
+    $bytes = substr_replace($bytes, pack('N', unpack('Nsize', $bytes, $meta)['size'] + strlen($extra)), $meta, 4);
+    $reader = new NativeImageMetadataReader();
+    Assert::assertNull($reader->read($bytes));
+
+    // The full declared meta is outside the available prefix, but the
+    // contradictory ipma entries are already present and must not be ignored.
+    $bytes = substr_replace($bytes, pack('N', unpack('Nsize', $bytes, $meta)['size'] + 1000), $meta, 4);
+    Assert::assertNull($reader->read($bytes));
+});

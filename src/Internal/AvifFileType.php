@@ -17,20 +17,13 @@ final class AvifFileType
             return null;
         }
 
-        $size = unpack('Nsize', $bytes, 0)['size'] ?? null;
-        $header = 8;
-        if ($size === 1) {
-            if (strlen($bytes) < 16 || (unpack('Nhigh', $bytes, 8)['high'] ?? null) !== 0) {
-                return null;
-            }
-            $size = unpack('Nsize', $bytes, 12)['size'] ?? null;
-            $header = 16;
-        }
-        if (!is_int($size) || $size < $header + 8 || ($size - $header) % 4 !== 0) {
+        $box = BmffBox::read($bytes, 0, PHP_INT_MAX);
+        if ($box === null || $box->end - $box->payload < 8
+            || ($box->end - $box->payload) % 4 !== 0) {
             return null;
         }
 
-        return $size;
+        return $box->end;
     }
 
     public static function matches(#[\SensitiveParameter] string $bytes): bool
