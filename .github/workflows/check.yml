@@ -20,13 +20,6 @@ jobs:
           coverage: pcov
           tools: composer:v2
       - run: composer validate --strict
-      - name: Select source revisions until the dependencies are published
-        run: |
-          composer config repositories.mime-type vcs https://github.com/componenta/mime-type
-          composer config repositories.file-reader vcs https://github.com/componenta/file-reader
-          composer config repositories.resource-stream-reader vcs https://github.com/componenta/resource-stream-reader
-          composer config repositories.stream-reader vcs https://github.com/componenta/stream-reader
-          composer require --no-interaction --no-update 'componenta/mime-type:dev-main#58713e32641f522412ac6070a6d78e814f8cbcba as 1.0.0' 'componenta/file-reader:dev-main#8e6ab835c7ca2d2fca41a1e553568a9a28ba912d as 1.0.0' 'componenta/stream-reader:dev-main#d9b97e92c5ab8b88864d200c6a3cde7c945a270c as 1.0.0' 'componenta/resource-stream-reader:dev-main#f4d885bd7e58967e816959b69d9ff9b874f526b5 as 1.0.0'
       - run: composer install --no-interaction --prefer-dist
       - run: composer check
       - run: vendor/bin/pest --coverage --min=90
