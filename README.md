@@ -6,7 +6,7 @@ Bounded inspection of raster image headers from binary strings, PSR-7 streams or
 
 ## Installation
 
-composer require componenta/image-metadata:^1.0
+composer require componenta/image-metadata:^1.0.1
 
 ## Public API
 

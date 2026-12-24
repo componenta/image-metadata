@@ -236,8 +236,9 @@ test('PNG rejects malformed IHDR fields rather than reporting misleading dimensi
         substr_replace($valid, pack('N', 12), 8, 4),
         substr_replace($valid, 'IDAT', 12, 4),
         substr_replace($valid, chr(ord($valid[32]) ^ 1), 32, 1),
-        $header(0x80000000, 9, 8, 2, 0, 0, 0),
-        $header(16, 0x80000000, 8, 2, 0, 0, 0),
+        // Set the high bit for pack('N') without a float literal on 32-bit PHP.
+        $header(1 << 31, 9, 8, 2, 0, 0, 0),
+        $header(16, 1 << 31, 8, 2, 0, 0, 0),
         $header(16, 9, 3, 2, 0, 0, 0),
         $header(16, 9, 8, 5, 0, 0, 0),
         $header(16, 9, 8, 2, 1, 0, 0),

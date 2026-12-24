@@ -51,7 +51,8 @@ test('WebP rejects false dimensions from malformed first-chunk headers', functio
     'lossy short declared chunk' => [webpHeaderFixture('VP8 ', "\x10\0\0\x9d\x01\x2a" . pack('v2', 16, 9), 9)],
     'RIFF too small' => [webpHeaderFixture('VP8L', "\x2f" . pack('V', 0), 5, 16)],
     'RIFF missing padding' => [webpHeaderFixture('VP8L', "\x2f" . pack('V', 0), 5, 17)],
-    'RIFF maximum exceeded' => [webpHeaderFixture('VP8L', "\x2f" . pack('V', 0), 5, 0xfffffff8)],
+    // pack('V', -8) writes 0xfffffff8 on both 32-bit and 64-bit PHP.
+    'RIFF maximum exceeded' => [webpHeaderFixture('VP8L', "\x2f" . pack('V', 0), 5, -8)],
     'VP8X excessive area' => [webpHeaderFixture('VP8X', "\0\0\0\0\xff\xff\x00\xff\xff\x00")],
     'VP8X short declared chunk' => [webpHeaderFixture('VP8X', "\0\0\0\0\x0f\0\0\x08\0\0", 9)],
     'wrong first chunk' => [webpHeaderFixture('JUNK', str_repeat("\0", 10))],
