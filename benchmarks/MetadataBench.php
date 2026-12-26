@@ -70,6 +70,14 @@ final class MetadataBench
         unlink($this->path);
     }
 
+    public function verifyAspectRatio(): void
+    {
+        if (!(new Dimensions(1920, 1080))->hasSameAspectRatio(new Dimensions(16, 9))) {
+            throw new RuntimeException('Expected 1920 × 1080 and 16 × 9 to have the same aspect ratio.');
+        }
+    }
+
+    #[BeforeMethods('verifyAspectRatio')]
     public function benchAspectRatio(): void
     {
         (new Dimensions(1920, 1080))->hasSameAspectRatio(new Dimensions(16, 9));
