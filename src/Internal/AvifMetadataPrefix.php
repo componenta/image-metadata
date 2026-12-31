@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Componenta\Image\Metadata\Internal;
 
+use function substr;
+
 /**
  * Bound acquisition of the top-level AVIF metadata box without interpreting
  * its properties. PHP's libavifinfo remains the sole metadata parser.

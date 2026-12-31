@@ -6,6 +6,9 @@ namespace Componenta\Image\Metadata\Internal;
 
 use Componenta\Image\Metadata\Dimensions;
 
+use function in_array;
+use function substr;
+
 /** Fixed-size header fields after the reader's signature gate; not a decoder. @internal */
 final class FixedRasterHeaders
 {

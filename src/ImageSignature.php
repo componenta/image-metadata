@@ -7,6 +7,9 @@ namespace Componenta\Image\Metadata;
 use Componenta\Mime\MimeTypes\Image;
 use Componenta\Image\Metadata\Internal\AvifFileType;
 
+use function str_starts_with;
+use function substr;
+
 /** Recognize a supported raster signature before invoking a native parser. Not proof of file integrity. */
 final class ImageSignature
 {

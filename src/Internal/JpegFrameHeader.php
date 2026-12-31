@@ -6,6 +6,10 @@ namespace Componenta\Image\Metadata\Internal;
 
 use Componenta\Image\Metadata\Dimensions;
 
+use function in_array;
+use function max;
+use function min;
+
 /** Non-hierarchical JPEG frame header inspection (ITU-T T.81, B.2.2). @internal */
 final class JpegFrameHeader
 {

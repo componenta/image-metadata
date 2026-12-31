@@ -18,6 +18,10 @@ use Componenta\Stdlib\StreamReadMode;
 use InvalidArgumentException;
 use Psr\Http\Message\StreamInterface;
 
+use function in_array;
+use function min;
+use function substr;
+
 final readonly class NativeImageMetadataReader implements ImageMetadataReaderInterface, FileImageMetadataReaderInterface
 {
     private const int FIXED_HEADER_BYTES = 33;

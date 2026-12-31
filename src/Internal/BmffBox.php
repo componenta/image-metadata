@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Componenta\Image\Metadata\Internal;
 
+use function min;
+use function substr;
+
 /** Declared bounds of an ISO BMFF box; its payload need not be available. @internal */
 final readonly class BmffBox
 {

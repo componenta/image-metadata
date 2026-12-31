@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Componenta\Image\Metadata\Internal;
 
+use function min;
+use function substr;
+
 /**
  * Reject ambiguous primary-item associations and provably malformed child
  * boundaries that libavifinfo may ignore after retrieving its features.

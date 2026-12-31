@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace Componenta\Image\Metadata\Internal;
 
+use function in_array;
+use function str_starts_with;
+use function substr;
+
 /** Leading ISO BMFF file type box inspection. @internal */
 final class AvifFileType
 {
